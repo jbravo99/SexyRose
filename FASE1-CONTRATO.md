@@ -927,6 +927,9 @@ junto al WhatsApp en Datos del perfil. `POST /acompanantes/:id/whatsapp {whatsap
 de país); vacío solo si tiene Telegram. Devuelve el nuevo y el anterior; invalida la caché del sitio.
 **Inicio, "Ver más <plan>"** (26/11/2026): el inicio reiniciaba lo abierto con "Ver más" en cada redibujo (faltaban las
 llaves del if) y el botón no mostraba más perfiles.
+**Inicio sin "Ver más"** (01/12/2026, Juan: "No quiero que esté más el botón Ver más, sino que se extienda directamente
+con todas las acompañantes"): cada plan del inicio muestra todos sus perfiles; sale el botón "Ver más <plan>" (y
+`S.tierShown`). Prueba: `test/ver-mas-planes.test.js`.
 
 **Ganancias de la venta de contenido** (25/11/2026, decisión de Juan): tema de ayuda "ganancias": la plata de cada venta
 va directo a su Mercado Pago y por venta se descuenta el % del ajuste 'comision' (comisión de SexyRose + costo de Mercado

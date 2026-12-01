@@ -427,7 +427,8 @@ describe('publicar antes de verificar (19/11/2026); sin plazo desde el 25/11/202
     // Lo que quedó del plazo de 7 días (antes del 25/11/2026): un plazo corriendo y un perfil pausado por eso
     const c2 = await cuentaNueva(); await fotos(c2);
     await db.query("UPDATE perfiles SET estado = 'publicado', verificacion_limite = now() + interval '1 day' WHERE cuenta_id = $1", [c.id]);
-    await db.query("UPDATE perfiles SET estado = 'pausado', pausado_por = 'sin_verificacion', verificacion_limite = now() - interval '1 day' WHERE cuenta_id = $1", [c2.id]);
+    // pausado antes del 1/12/2026 (la migración solo levanta esos; 01/12/2026: con now() el test fallaba desde ese día)
+    await db.query("UPDATE perfiles SET estado = 'pausado', pausado_por = 'sin_verificacion', verificacion_limite = '2026-11-24', actualizado = '2026-11-24' WHERE cuenta_id = $1", [c2.id]);
     await db.query(await fs.readFile(new URL('../db/370-verificacion-sin-plazo.sql', import.meta.url), 'utf8'));
     p = await perfil(c.id);
     assert.equal(p.verificacion_limite, null, 'plazo levantado');

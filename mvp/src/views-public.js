@@ -534,17 +534,16 @@
       ${HH.photo(p, 0, { cls: "square", children: HH.isStar(p.userId) ? `<span class="pub-gstar" title="Star">${HH.icon("star")}</span>` : "" })}
       <span class="pub-gname"><span class="ellipsis">${nameAge(p)}</span>${p.online ? '<span class="pub-dot" title="En línea"></span>' : ""}</span>${HH.activeTrip(p) ? `<span class="pub-gkm" style="color:var(--info)">De visita hasta el ${HH.fmtDay(HH.activeTrip(p).to)}</span>` : HH.upcomingTrip(p) ? `<span class="pub-gkm" style="color:var(--warn)">En ${esc(HH.upcomingTrip(p).city)} desde el ${HH.fmtDay(HH.upcomingTrip(p).from)}</span>` : HH.geo() ? `<span class="pub-gkm">${HH.fmtKm(HH.distanceKm(p))}</span>` : ""}</a>`;
   }
-  // Grilla del inicio separada por plan (Star, Diamante, Platino, Oro, Plata, Bronce), con tarjetas como las de Stars
-  const TIERS = [["S", "lg", 4], ["A", "lg", 4], ["B", "md", 6], ["C", "sm", 6], ["D", "sm", 6], ["E", "sm", 6]];
+  // Grilla del inicio separada por plan (Star, Diamante, Platino, Oro, Plata, Bronce), con tarjetas como las de Stars.
+  // 01/12/2026 (Juan: "No quiero que esté más el botón Ver más, sino que se extienda directamente con todas las
+  // acompañantes"): cada plan muestra todos sus perfiles, sin "Ver más".
+  const TIERS = [["S", "lg"], ["A", "lg"], ["B", "md"], ["C", "sm"], ["D", "sm"], ["E", "sm"]];
   function tierSections(all, starIds) {
-    S.tierShown = S.tierShown || {};
-    return `<div class="tiers">${TIERS.map(([lv, size, page]) => {
+    return `<div class="tiers">${TIERS.map(([lv, size]) => {
       const list = all.filter((p) => HH.levelOf(p.userId) === lv && !(lv === "S" && starIds.has(p.userId))); if (!list.length) return "";
-      const shown = S.tierShown[lv] || page;
       return `<section class="tier tier-${lv}" aria-label="${esc(HH.planName(lv))}">
         <div class="tier-h"><span class="badge level-${lv}">${lv === "S" ? HH.icon("star") + " " : ""}${esc(HH.planName(lv))}</span><span class="tiny muted">${list.length} ${HH.plural(list.length, "perfil", "perfiles")}</span></div>
-        <div class="tier-grid ${size}" id="tierGrid_${lv}">${list.slice(0, shown).map((p) => pcard(p)).join("")}</div>
-        ${list.length > shown ? `<div class="row" style="justify-content:center"><button type="button" class="btn ghost sm" data-action="pubGridMore" data-tier="${lv}">Ver más ${esc(HH.planName(lv))} <span class="small muted num">${shown} de ${list.length}</span></button></div>` : ""}
+        <div class="tier-grid ${size}" id="tierGrid_${lv}">${list.map((p) => pcard(p)).join("")}</div>
       </section>`;
     }).join("")}</div>`;
   }
@@ -651,7 +650,7 @@
     placeOk() { const l = PP.sel ? ppById(PP.sel) : null; placeApply(l ? l.name : ""); },
     // Compatibilidad: otros lugares llaman placeChoose con data-v (nombre) para elegir y aplicar
     placeChoose(el) { placeApply(el.dataset.v || ""); },
-    pubHomePlace(el) { setCity(el.value); S.gridShown = GRID_PAGE; S.tierShown = {}; HH.refresh(); },
+    pubHomePlace(el) { setCity(el.value); S.gridShown = GRID_PAGE; HH.refresh(); },
   });
   function openCityModal() {
     const city = cityCurrent();
@@ -665,7 +664,7 @@
           onClick: () => {
             const sel = document.getElementById("pubCitySel");
             setCity(sel ? sel.value : ALL);
-            S.gridShown = GRID_PAGE; S.tierShown = {};
+            S.gridShown = GRID_PAGE;
             HH.closeModal();
             HH.refresh();
           },
@@ -1071,9 +1070,7 @@
     );
     const city = cityCurrent();
     const gridAll = gridProfiles();
-    // 26/11/2026: el reinicio de "Ver más" va solo la primera vez (antes, sin llaves, se borraba en cada redibujo y el
-    // botón "Ver más <plan>" no mostraba nada nuevo)
-    if (!S.gridShown) { S.gridShown = GRID_PAGE; S.tierShown = {}; }
+    if (!S.gridShown) S.gridShown = GRID_PAGE;
     const gridFirst = gridAll.slice(0, S.gridShown);
     const gSel = HH.genderLabel();
     return `
@@ -1980,7 +1977,7 @@
     pubTipo(el) {
       const id = el.dataset.id || "";
       HH.ui.tipo = HH.ui.tipo === id ? "" : id;
-      S.gridShown = GRID_PAGE; S.tierShown = {};
+      S.gridShown = GRID_PAGE;
       HH.save();
       const y = window.scrollY;
       HH.refresh();
@@ -1995,7 +1992,7 @@
     pubGoActivity(el) {
       const id = el.dataset.id || "";
       HH.ui.homeCat = HH.ui.homeCat === id ? "" : id;
-      S.gridShown = GRID_PAGE; S.tierShown = {};
+      S.gridShown = GRID_PAGE;
       HH.save();
       const y = window.scrollY;
       HH.refresh();
@@ -2012,7 +2009,7 @@
       const f = swipeFilters();
       HH.ui.homeCat = f.activity || "";
       if (f.city !== undefined) HH.ui.city = f.city || "";
-      S.gridShown = GRID_PAGE; S.tierShown = {};
+      S.gridShown = GRID_PAGE;
       HH.save();
       HH.go("#inicio");
       setTimeout(() => {
@@ -2034,16 +2031,10 @@
       S.starsCountry = el.value;
       HH.refresh();
     },
-    pubGridMore(el) {
-      const lv = el.dataset.tier; if (!lv) return;
-      const t = TIERS.find((x) => x[0] === lv); S.tierShown = S.tierShown || {};
-      S.tierShown[lv] = (S.tierShown[lv] || t[2]) + t[2] * 2;
-      const y = window.scrollY; HH.refresh(); window.scrollTo(0, y);
-    },
     // Cerca de mí
     pubNearCity(el) {
       setCity(el.value);
-      S.gridShown = GRID_PAGE; S.tierShown = {};
+      S.gridShown = GRID_PAGE;
       nearRerender();
     },
     pubNearKm(el) {
