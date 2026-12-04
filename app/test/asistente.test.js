@@ -402,9 +402,14 @@ describe('pedidos y comprobantes', () => {
     assert.match(ultimoA(tel), new RegExp(`Recibí el comprobante del pedido ${a2.codigo}`));
     assert.ok((await estadoPedido(a2.id)).comprobante_ruta);
     assert.equal((await estadoPedido(a1.id)).comprobante_ruta, null);
-    // sin pedidos en el chat
+    // sin pedidos en el chat (03/12/2026): no es un comprobante; contesta la IA (sin pedir un código) y la imagen queda
+    // guardada por si después manda un código
+    const nIa = LLM.llamadas.length;
     await llegaFoto('5491155550004');
-    assert.match(ultimoA('5491155550004'), /no encuentro un pedido pendiente/);
+    assert.doesNotMatch(ultimoA('5491155550004'), /no encuentro un pedido pendiente|SR-1234/);
+    assert.equal(LLM.llamadas.length, nIa + 1, 'contesta la IA');
+    assert.match(JSON.stringify(LLM.llamadas.at(-1).messages), /\[archivo\]/);
+    assert.match(LLM.llamadas.at(-1).system, /Trates un "\[archivo\]" como comprobante de pago si no hay un pedido/);
     // un PDF falso no se acepta (los audios pasan a Juan: ver "audios")
     await llega('5491155550004', { documentMessage: { mimetype: 'application/zip', fileLength: 10 } });
     assert.match(ultimoA('5491155550004'), /comprobantes en foto o PDF/);
@@ -589,7 +594,10 @@ describe('IA, persona y límites', () => {
     assert.ok(p.includes('Nunca la hagas responder "sí" varias veces'));
     assert.ok(p.includes('No menciones la verificación de identidad ni documentos'), 'sin documentos salvo que pregunte (25/11/2026)');
     assert.doesNotMatch(AYUDA.registro + AYUDA.publicar, /documento|selfie|7 días/, 'registro y publicar sin documentos ni plazo');
-    assert.match(AYUDA.verificacion, /No hace falta para publicar tu perfil/);
+    assert.match(AYUDA.verificacion, /no hace falta para publicar tu perfil/i);
+    // 03/12/2026: ya no está en el panel; la pide el equipo por email
+    assert.match(AYUDA.verificacion, /por email/);
+    assert.doesNotMatch(AYUDA.verificacion, /panel/);
     assert.doesNotMatch(AYUDA.verificacion, /7 días|se pausa/);
     const pcap = promptSistema({ siteUrl: SITE, identificado: false, idioma: 'es', captacion: true });
     assert.doesNotMatch(pcap.slice(pcap.indexOf('Cualquier respuesta a la invitación'), pcap.indexOf('Los planes pagos')), /verific|documento/);
@@ -1474,8 +1482,9 @@ describe('ayuda: contexto de todo el sitio y venta de contenido (17/11/2026)', (
     for (const t of TEMAS_NUEVOS) assert.match(ayuda.input_schema.properties.tema.description, new RegExp(`\\b${t}\\b`));
     // enlaces: las secciones del panel que existen
     const enl = textoAyuda('enlaces', SITE);
-    for (const p of ['numeros', 'perfil', 'fotos', 'verificacion', 'historias', 'plan', 'destacado', 'creditos', 'contenido', 'avisos', 'cuenta']) assert.ok(enl.includes(`${SITE}/panel/${p}\n`), `enlaces: falta /panel/${p}`);
+    for (const p of ['numeros', 'perfil', 'fotos', 'historias', 'plan', 'destacado', 'creditos', 'contenido', 'avisos', 'cuenta']) assert.ok(enl.includes(`${SITE}/panel/${p}\n`), `enlaces: falta /panel/${p}`);
     assert.ok(enl.includes(`${SITE}/trata`) && enl.includes(`${SITE}/denunciar`));
+    assert.ok(!enl.includes('/panel/verificacion'), '03/12/2026: la verificación ya no está en el panel');
   });
 
   test('ningún texto de ayuda nombra cosas internas; Mercado Pago solo en "contenido"', () => {

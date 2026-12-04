@@ -141,7 +141,7 @@ describe('avisos del perfil y la verificación (lib/avisos-cuenta.js)', () => {
     assert.equal(avisos.verificada({ estado: 'publicado' }).texto, 'Tu identidad quedó verificada.');
     const rv = avisos.verificacionRechazada('Foto borrosa');
     assert.match(rv.texto, / Motivo: Foto borrosa$/, 'el motivo va al final (el panel lo muestra sin traducir)');
-    assert.deepEqual(rv.email.parrafos, ['No pudimos aprobar tu verificación.', 'Motivo: Foto borrosa', 'Podés volver a enviar las fotos de tu documento y la selfie desde tu panel.']);
+    assert.deepEqual(rv.email.parrafos, ['No pudimos aprobar tu verificación.', 'Motivo: Foto borrosa', 'Te vamos a escribir por email para pedírtela de nuevo.']);
     // Nunca fechas ni promesas de aprobación
     for (const a of [r, pub, pre, avisos.verificada({ estado: 'borrador' }), rv, avisos.perfilRechazado('x')]) {
       assert.doesNotMatch(a.texto, /\b(hoy|mañana|horas|días|en breve te aprobamos|vas a ser aprobada)\b/i, a.texto);
@@ -234,7 +234,7 @@ describe('en revisión, verificación y publicación: notificación + email una 
     assert.equal(r.status, 200);
     let n = await notifs(c.id);
     assert.deepEqual([n.at(-1).tipo, n.at(-1).titulo], ['verificacion_rechazada', 'Tu verificación no fue aprobada']);
-    assert.equal(n.at(-1).texto, 'No pudimos aprobar tu verificación. Podés volver a enviar las fotos de tu documento y la selfie desde tu panel. Motivo: La foto del documento salió borrosa');
+    assert.equal(n.at(-1).texto, 'No pudimos aprobar tu verificación. Te vamos a escribir por email para pedírtela de nuevo. Motivo: La foto del documento salió borrosa');
     let m = mailsA(c.email);
     assert.equal(m.length, 2);
     assert.equal(m[1].subject, 'Tu verificación no fue aprobada');
@@ -354,7 +354,7 @@ describe('panel (prod-sitio.js): ingreso → Resumen, avisos y campana', () => {
     const tipos = ['perfil_en_revision', 'verificacion_aprobada', 'perfil_publicado', 'verificacion_rechazada', 'perfil_rechazado', 'plan_comprado', 'plan_asignado', 'creditos_acreditados'];
     for (const t of tipos) { assert.ok(ctx.N[t], 'ícono y título: ' + t); assert.ok(ctx.L[t], 'link: ' + t); }
     assert.equal(ctx.L.perfil_en_revision, 'resumen');
-    assert.equal(ctx.L.verificacion_aprobada, 'verificacion');
+    assert.equal(ctx.L.verificacion_aprobada, 'resumen', '03/12/2026: sin sección Verificación en el panel');
     assert.equal(ctx.L.perfil_publicado, 'mi-perfil');
     assert.equal(ctx.L.plan_comprado, 'plan');
     // Todo lo que el servidor puede mandar (títulos y textos) se traduce
@@ -470,6 +470,37 @@ describe('publicar antes de verificar (19/11/2026); sin plazo desde el 25/11/202
     const rech = avisos.verificacionRechazada('x', { plazo: fecha });
     textos.push(rech.texto.slice(0, rech.texto.indexOf(' Motivo: ')).replaceAll(fecha, '{x}'));
     for (const t of [...new Set(textos)]) assert.ok(s.includes(`['${t}', '`), 'falta traducción: ' + t);
-    for (const t of ['verificacion_plazo', 'verificacion_vencida']) assert.ok(s.includes(`${t}: 'verificacion'`), 'link: ' + t);
+    for (const t of ['verificacion_plazo', 'verificacion_vencida']) assert.ok(s.includes(`${t}: 'resumen'`), 'link: ' + t);
+  });
+});
+
+describe('verificación a mano desde el admin (03/12/2026): sin sección en el panel, la pide Juan por email', () => {
+  const estado = async (id) => (await db.query('SELECT estado, verificacion FROM perfiles WHERE cuenta_id = $1', [id])).rows[0];
+  test('"Marcar como verificada": sin envío pendiente, publica si estaba en revisión, guarda el nombre y avisa una vez', async () => {
+    const c = await cuentaNueva();
+    await fotos(c);
+    assert.equal((await estado(c.id)).estado, 'en_revision');
+    assert.equal((await admPost(`/acompanantes/${c.id}/verificacion`, { decision: 'aprobar' })).status, 409, 'aprobar sigue pidiendo un envío pendiente');
+    const r = await admPost(`/acompanantes/${c.id}/verificacion`, { decision: 'marcar', nombreCompleto: 'María Laura Gómez' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(await estado(c.id), { estado: 'publicado', verificacion: 'verificada' });
+    const v = (await db.query('SELECT estado, manual, nombre_completo, selfie_ruta, revisado_por FROM verificaciones WHERE cuenta_id = $1', [c.id])).rows;
+    assert.equal(v.length, 1);
+    assert.equal(v[0].estado, 'aprobada'); assert.equal(v[0].manual, true); assert.equal(v[0].selfie_ruta, null);
+    assert.equal(v[0].nombre_completo, 'María Laura Gómez'); assert.ok(v[0].revisado_por);
+    assert.equal((await db.query('SELECT nombre_completo FROM cuentas WHERE id = $1', [c.id])).rows[0].nombre_completo, 'María Laura Gómez');
+    const n = await notifs(c.id);
+    assert.equal(n.at(-1).tipo, 'perfil_publicado');
+    assert.equal(n.filter((x) => x.tipo === 'perfil_publicado').length, 1);
+    // Una sola vez; la ficha la muestra como manual
+    assert.equal((await admPost(`/acompanantes/${c.id}/verificacion`, { decision: 'marcar' })).status, 409);
+    const f = await (await fetch(BASE + A + '/api/acompanantes/' + c.id, { headers: { authorization: basic, 'x-sr-admin': '1' } })).json();
+    assert.equal(f.verificaciones[0].manual, true);
+    assert.equal((await admPost(`/acompanantes/${c.id}/verificacion`, { decision: 'otra' })).status, 400);
+  });
+  test('el panel ya no tiene la sección Verificación', async () => {
+    const s = await fs.readFile(new URL('../../mvp/src/prod-sitio.js', import.meta.url), 'utf8');
+    assert.doesNotMatch(s, /\{ id: 'verificacion', label: 'Verificación'/);
+    assert.doesNotMatch(s, /verificacion: panelVerif/);
   });
 });

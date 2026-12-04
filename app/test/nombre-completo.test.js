@@ -240,7 +240,8 @@ describe('nombre completo: nunca es público', () => {
       for (const q of lecturas) assert.match(q, /^SELECT fecha, motivo FROM cuentas_eliminadas$/, f);
       if (f === 'asistente.js') assert.equal(lecturas.length, 1, 'la herramienta motivo_eliminacion');
     }
-    assert.match(textoAyuda('verificacion', 'https://sexyrose.test'), /nombre completo, como figura en tu documento \(no se publica\)/);
+    // 03/12/2026: la verificación ya no está en el panel (la pide Juan por email); la ayuda no pide datos
+    assert.doesNotMatch(textoAyuda('verificacion', 'https://sexyrose.test'), /nombre completo|panel/);
   });
 });
 

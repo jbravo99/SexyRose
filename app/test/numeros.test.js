@@ -400,7 +400,7 @@ describe('Panel agrupado y builds', () => {
     const grupos = JSON.parse(JSON.stringify(vm.runInNewContext(m[1]))); // (otro contexto: se copia)
     assert.deepEqual(grupos.map((g) => [g.grupo, g.tabs.map((t) => t.id)]), [
       ['Inicio', ['resumen', 'numeros']],
-      ['Mi aviso', ['perfil', 'fotos', 'verificacion', 'historias']],
+      ['Mi aviso', ['perfil', 'fotos', 'historias']], // 03/12/2026: sin Verificación
       ['Visibilidad', ['plan', 'destacado', 'creditos']],
       ['Ventas', ['contenido', 'pedidos']],
       ['Cuenta', ['avisos', 'cuenta']],

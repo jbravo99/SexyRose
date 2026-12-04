@@ -718,7 +718,7 @@
     const pos = ringPos(i);
     return `<a class="pub-bub" href="#perfil.${p.slug}" data-go="#perfil.${p.slug}"${pos ? ` style="${pos}"` : ""} aria-label="Ver perfil de ${esc(p.displayName)}">
       <span class="pub-bub-av">${HH.avatar(p, 96)}${HH.isStar(p.userId) ? `<span class="pub-bub-pin" title="Star">${HH.icon("pin")}</span>` : ""}</span>
-      <span class="pub-bub-name">${p.verified === "verified" ? `<span class="ver" title="Edad e identidad verificadas al publicar">${HH.icon("verified")}</span>` : ""}<span class="ellipsis">${esc(p.displayName)}</span>${p.online ? '<span class="pub-dot" title="En línea"></span>' : ""}</span></a>`;
+      <span class="pub-bub-name">${p.verified === "verified" ? `<span class="ver" title="Identidad verificada">${HH.icon("verified")}</span>` : ""}<span class="ellipsis">${esc(p.displayName)}</span>${p.online ? '<span class="pub-dot" title="En línea"></span>' : ""}</span></a>`;
   }
   // Radio de búsqueda en "Cerca de mí" (km): de 5 a 100, arranca en 15. Requiere la ubicación del visitante.
   const NEAR_KM = [5, 10, 15, 25, 50, 100];
@@ -771,7 +771,7 @@
       const t = RADAR_TAM[HH.levelOf(p.userId)] || "e";
       return `<button type="button" class="nr-b nr-${t}${star ? " star" : ""}" data-action="pubNearCard" data-id="${esc(p.userId)}" data-d="${d.toFixed(3)}" data-a="${a.toFixed(4)}" aria-label="${esc(p.displayName)}, ${esc(HH.fmtKm(d))}">
         <span class="nr-av">${HH.avatar(p, 96)}${star ? `<span class="nr-star" title="Star">${HH.icon("star")}</span>` : ""}</span>
-        <span class="nr-n">${p.verified === "verified" ? `<span class="ver" title="Edad e identidad verificadas al publicar">${HH.icon("verified")}</span>` : ""}<span class="ellipsis">${esc(p.displayName)}</span></span>
+        <span class="nr-n">${p.verified === "verified" ? `<span class="ver" title="Identidad verificada">${HH.icon("verified")}</span>` : ""}<span class="ellipsis">${esc(p.displayName)}</span></span>
         <span class="nr-km">${esc(HH.fmtKm(d))}</span></button>`;
     };
     return `<div class="nr" id="pubRadar" data-km="${km}" role="group" aria-label="Acompañantes a menos de ${km} km">
@@ -832,7 +832,7 @@
     w.innerHTML = `<div class="nr-card" role="dialog" aria-modal="false" aria-label="${esc(p.displayName)}">
       <button type="button" class="nr-card-x" data-nr-x aria-label="Cerrar">${HH.icon("x")}</button>
       <div class="nr-card-av${HH.isStar(p.userId) ? " star" : ""}">${HH.avatar(p, 72)}</div>
-      <div class="nr-card-body"><div class="nr-card-n">${nameAge(p)}${p.verified === "verified" ? `<span class="ver" title="Edad e identidad verificadas al publicar">${HH.icon("verified")}</span>` : ""}</div>
+      <div class="nr-card-body"><div class="nr-card-n">${nameAge(p)}${p.verified === "verified" ? `<span class="ver" title="Identidad verificada">${HH.icon("verified")}</span>` : ""}</div>
         <div class="small muted ellipsis">${esc(p.city || "")}${d !== null ? " · " + esc(HH.fmtKm(d)) : ""}</div>
         <a class="btn sm" href="#perfil.${p.slug}" data-go="#perfil.${p.slug}" data-nr-go>Ver perfil</a></div></div>`;
     w._back = from || null;
@@ -1048,7 +1048,7 @@
       ],
       [
         "¿Se verifican los perfiles?",
-        "Al crear el perfil pedimos un documento y una selfie para confirmar que quien publica es mayor de edad y es la persona del aviso. Esa verificación no garantiza su conducta ni lo que publique después.",
+        "Revisamos cada perfil antes de publicarlo. La insignia de verificada indica que además confirmamos su edad e identidad. Nada de esto garantiza su conducta ni lo que publique después.",
       ],
       [
         "¿Quién vende el contenido?",
@@ -1088,7 +1088,7 @@
           </div>
           <div class="row small muted hero-trust" style="gap:6px 16px">
             <span class="pub-ir">${HH.icon("shield")} Contacto directo con cada anunciante</span>
-            <span class="pub-ir">${HH.icon("verified")} Edad e identidad verificadas al publicar</span>
+            <span class="pub-ir">${HH.icon("verified")} Cada perfil se revisa antes de publicarse</span>
             <span class="pub-ir">${HH.icon("globe")} ${cities.size} ciudades</span>
           </div>
         </div>
@@ -1583,7 +1583,7 @@
       <section class="pf-card" aria-label="Perfil">
         <div class="pf-av">${thumbHtml}${ownSt ? `<button type="button" class="pf-add" data-action="spStoryAdd" aria-label="Subir una historia" title="Subir una historia">${HH.icon("plus")}</button>` : ""}</div>
         <div class="pf-head">
-          <h1>${esc(p.displayName)}${HH.isStar(p.userId) ? `<span class="pf-ic star" title="Star" aria-label="Star">${HH.icon("star")}</span>` : ""}${p.verified === "verified" ? `<span class="pf-ic ok" title="Edad e identidad verificadas al publicar" aria-label="Verificada">${HH.icon("verified")}</span>` : ""}</h1>
+          <h1>${esc(p.displayName)}${HH.isStar(p.userId) ? `<span class="pf-ic star" title="Star" aria-label="Star">${HH.icon("star")}</span>` : ""}${p.verified === "verified" ? `<span class="pf-ic ok" title="Identidad verificada" aria-label="Verificada">${HH.icon("verified")}</span>` : ""}</h1>
           ${FT() && HH.esVirtual(p) ? `<div class="pf-tags">${HH.virtualBadge()}</div>` : ""}
           ${p.age || p.nationality ? `<div class="pf-age">${p.age ? `<span>${p.age} años</span>` : ""}${p.age && p.nationality ? " · " : ""}${p.nationality ? `<span data-noi18n>${esc(p.nationality)}</span>` : ""}${p.verified === "pending" ? ` · <span class="muted">verificación en curso</span>` : ""}</div>` : ""}
           <div class="pf-loc">${HH.icon("pin")} <span>${p.zone && !p.traveling ? `<span data-noi18n>${esc(p.zone)}</span>, ` : ""}${esc(p.city || "Ciudad a definir")}</span></div>

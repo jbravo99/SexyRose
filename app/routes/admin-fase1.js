@@ -96,7 +96,7 @@ export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUs
     if (!x) throw he(404, 'Acompañante no encontrada.');
     const [fotos, verifs, hist, resumen] = await Promise.all([
       pool.query('SELECT id, orden, url, url_mini, ancho, alto, creado FROM fotos WHERE cuenta_id = $1 ORDER BY orden, creado', [id]),
-      pool.query('SELECT id, estado, motivo, creado, revisado, revisado_por, selfie_ruta IS NOT NULL AS s, documento_ruta IS NOT NULL AS d, dorso_ruta IS NOT NULL AS o, formato, consentimiento_at, archivos_borrados, nombre_completo FROM verificaciones WHERE cuenta_id = $1 ORDER BY creado DESC', [id]),
+      pool.query('SELECT id, estado, motivo, creado, revisado, revisado_por, selfie_ruta IS NOT NULL AS s, documento_ruta IS NOT NULL AS d, dorso_ruta IS NOT NULL AS o, formato, consentimiento_at, archivos_borrados, nombre_completo, manual FROM verificaciones WHERE cuenta_id = $1 ORDER BY creado DESC', [id]),
       pool.query('SELECT id, tipo, estado, url, url_mini, texto, segundos, error, creado, expira FROM historias WHERE cuenta_id = $1 ORDER BY creado DESC LIMIT 50', [id]),
       planes.resumenPlan(id),
     ]);
@@ -104,7 +104,7 @@ export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUs
       cuenta: { id: x.id, email: x.email, emailVerificado: x.email_verificado, estado: x.cuenta_estado, creado: x.creado, ultimoLogin: x.ultimo_login, aceptoTerminos: x.acepto_terminos, mayorEdadDeclarada: x.mayor_edad_declarada, nombreCompleto: x.nombre_completo || null },
       perfil: { slug: x.slug, datos: x.datos || {}, estado: x.estado, motivoRechazo: x.motivo_rechazo, verificacion: x.verificacion, oculto: x.oculto, creado: x.p_creado, actualizado: x.actualizado, publicadoEn: x.publicado_en },
       fotos: fotos.rows.map((f) => ({ id: f.id, orden: f.orden, url: f.url, urlMini: f.url_mini, ancho: f.ancho, alto: f.alto, creado: f.creado })),
-      verificaciones: verifs.rows.map((v) => ({ id: v.id, estado: v.estado, motivo: v.motivo, creado: v.creado, revisado: v.revisado, revisadoPor: v.revisado_por, tieneSelfie: v.s, tieneDocumento: v.d, tieneDorso: v.o, formato: Number(v.formato) || 1, consentimiento: v.consentimiento_at, archivosBorrados: v.archivos_borrados, nombreCompleto: v.nombre_completo || null })),
+      verificaciones: verifs.rows.map((v) => ({ id: v.id, estado: v.estado, motivo: v.motivo, creado: v.creado, revisado: v.revisado, revisadoPor: v.revisado_por, tieneSelfie: v.s, tieneDocumento: v.d, tieneDorso: v.o, formato: Number(v.formato) || 1, consentimiento: v.consentimiento_at, archivosBorrados: v.archivos_borrados, nombreCompleto: v.nombre_completo || null, manual: !!v.manual })),
       historias: hist.rows.map((h) => ({ id: h.id, tipo: h.tipo || 'foto', estado: h.estado || 'listo', url: h.url, urlMini: h.url_mini, texto: h.texto, segundos: h.segundos == null ? null : Number(h.segundos), error: h.error || null, creado: h.creado, expira: h.expira })),
       plan: resumen.efectivo,
       suscripciones: resumen.suscripciones,
@@ -141,21 +141,37 @@ export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUs
   r.post('/acompanantes/:id/verificacion', apiPost, ah(async (req, res) => {
     const id = uuid(req);
     const b = body(req);
-    if (!['aprobar', 'rechazar'].includes(b.decision)) throw he(400, 'Decisión inválida: aprobar o rechazar.');
+    // 'marcar' (03/12/2026, Juan: la verificación sale del panel y la pide él por email): la marca verificada a mano, sin
+    // un envío pendiente; queda un registro aprobado sin archivos (manual), con el nombre completo si lo carga.
+    if (!['aprobar', 'rechazar', 'marcar'].includes(b.decision)) throw he(400, 'Decisión inválida: aprobar, rechazar o marcar.');
+    const manual = b.decision === 'marcar';
     const motivo = str(b.motivo, 500);
+    const nombreManual = manual ? str(b.nombreCompleto, 120) : '';
     if (b.decision === 'rechazar' && !motivo) throw he(400, 'Escribí el motivo del rechazo: se lo mandamos a la acompañante.');
     // Aviso a ella (lib/avisos-cuenta.js): si la aprobación publica el perfil (estaba en revisión), UN aviso combinado;
     // si no, "Te verificamos". La notificación se guarda en la misma transacción; el email sale después.
-    const pre = b.decision === 'aprobar' ? await prelanzamientoEn(pool) : false;
+    const pre = b.decision !== 'rechazar' ? await prelanzamientoEn(pool) : false;
     const client = await pool.connect();
     let perfil; let verifId; let aviso;
     try {
       await client.query('BEGIN');
-      const v = await client.query("SELECT id, nombre_completo FROM verificaciones WHERE cuenta_id = $1 AND estado = 'pendiente' ORDER BY creado DESC LIMIT 1 FOR UPDATE", [id]);
-      if (!v.rows[0]) throw he(409, 'No hay una verificación pendiente para revisar.');
+      let v;
+      if (manual) {
+        const ya = await client.query('SELECT verificacion FROM perfiles WHERE cuenta_id = $1 FOR UPDATE', [id]);
+        if (!ya.rows[0]) throw he(404, 'No existe esa acompañante.');
+        if (ya.rows[0].verificacion === 'verificada') throw he(409, 'Ya está verificada.');
+        // Si había un envío pendiente del panel viejo, queda aprobado con esta marca
+        await client.query("UPDATE verificaciones SET estado = 'aprobada', revisado = now(), revisado_por = $2 WHERE cuenta_id = $1 AND estado = 'pendiente'", [id, adminUser]);
+        v = await client.query(
+          `INSERT INTO verificaciones (cuenta_id, estado, manual, formato, nombre_completo, revisado, revisado_por)
+           VALUES ($1, 'aprobada', true, 2, $2, now(), $3) RETURNING id, nombre_completo`, [id, nombreManual || null, adminUser]);
+      } else {
+        v = await client.query("SELECT id, nombre_completo FROM verificaciones WHERE cuenta_id = $1 AND estado = 'pendiente' ORDER BY creado DESC LIMIT 1 FOR UPDATE", [id]);
+        if (!v.rows[0]) throw he(409, 'No hay una verificación pendiente para revisar.');
+      }
       verifId = v.rows[0].id;
-      const aprobar = b.decision === 'aprobar';
-      await client.query('UPDATE verificaciones SET estado = $2, motivo = $3, revisado = now(), revisado_por = $4 WHERE id = $1',
+      const aprobar = b.decision !== 'rechazar';
+      if (!manual) await client.query('UPDATE verificaciones SET estado = $2, motivo = $3, revisado = now(), revisado_por = $4 WHERE id = $1',
         [v.rows[0].id, aprobar ? 'aprobada' : 'rechazada', motivo || null, adminUser]);
       const antes = await client.query('SELECT estado FROM perfiles WHERE cuenta_id = $1 FOR UPDATE', [id]);
       // Desde el 19/11/2026 la verificación va aparte de la revisión del perfil (se puede publicar antes): rechazarla ya
@@ -187,7 +203,7 @@ export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUs
       client.release();
     }
     invalidar();
-    if (retencionVerif) await retencionVerif.comprimir(verifId);
+    if (retencionVerif && !manual) await retencionVerif.comprimir(verifId);
     await av.email(id, aviso);
     res.json({ ok: true, perfil });
   }));

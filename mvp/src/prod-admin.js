@@ -657,11 +657,12 @@
       const vLast = vPend || (d.verificaciones || [])[0];
       const verifCard = `<section class="card stack" style="gap:12px">
           <div class="row between"><div class="card-title">${icon('shield')} Verificación de identidad</div>${badge(VERIF[p.verificacion], p.verificacion)}</div>
-          ${vLast ? `<div class="small muted">Enviada el ${fecha(vLast.creado)}${vLast.revisado ? ` · revisada el ${fecha(vLast.revisado)}${vLast.revisadoPor ? ' por ' + esc(vLast.revisadoPor) : ''}` : ''}</div>
+          ${vLast && vLast.manual ? `<div class="small muted">Marcada verificada a mano el ${fecha(vLast.revisado || vLast.creado)}${vLast.revisadoPor ? ' por ' + esc(vLast.revisadoPor) : ''}${vLast.nombreCompleto ? ' · <span data-noi18n>' + esc(vLast.nombreCompleto) + '</span>' : ''}</div>` : vLast ? `<div class="small muted">Enviada el ${fecha(vLast.creado)}${vLast.revisado ? ` · revisada el ${fecha(vLast.revisado)}${vLast.revisadoPor ? ' por ' + esc(vLast.revisadoPor) : ''}` : ''}</div>
             ${vLast.motivo ? `<div class="notice warn">${icon('alert')}<span><strong>Motivo:</strong> ${esc(vLast.motivo)}</span></div>` : ''}
             ${vFotos(vLast)}
             ${datos.fechaNacimiento ? `<div class="small">Fecha de nacimiento declarada: <strong>${esc(datos.fechaNacimiento)}</strong>${edadDe(datos.fechaNacimiento) != null ? ` (${edadDe(datos.fechaNacimiento)} años)` : ''}. Comparala con el documento.</div>` : ''}
-            ${vPend ? `<div class="row" style="gap:8px"><button type="button" class="btn" data-action="prodVerif" data-id="${esc(c.id)}" data-d="aprobar">${icon('check')} Aprobar identidad</button><button type="button" class="btn danger" data-action="prodVerif" data-id="${esc(c.id)}" data-d="rechazar">${icon('x')} Rechazar</button></div><p class="tiny muted">Si el perfil está en revisión, al aprobar la identidad se publica solo. Los archivos son privados: nunca se publican.</p>` : ''}` : '<p class="small muted">Todavía no envió las fotos del documento ni la selfie.</p>'}
+            ${vPend ? `<div class="row" style="gap:8px"><button type="button" class="btn" data-action="prodVerif" data-id="${esc(c.id)}" data-d="aprobar">${icon('check')} Aprobar identidad</button><button type="button" class="btn danger" data-action="prodVerif" data-id="${esc(c.id)}" data-d="rechazar">${icon('x')} Rechazar</button></div><p class="tiny muted">Si el perfil está en revisión, al aprobar la identidad se publica solo. Los archivos son privados: nunca se publican.</p>` : ''}` : '<p class="small muted">Todavía no está verificada.</p>'}
+          ${!vPend && p.verificacion !== 'verificada' ? `<div><button type="button" class="btn ok sm" data-action="prodVerifManual" data-id="${esc(c.id)}">${icon('check')} Marcar como verificada</button></div><p class="tiny muted">La verificación ya no está en su panel: se la pedís por email y, cuando viste su documento, la marcás acá.</p>` : ''}
           ${(d.verificaciones || []).length > 1 ? `<details class="pa-done"><summary class="small"><strong>Envíos anteriores · ${(d.verificaciones || []).length - 1}</strong></summary><div class="list" style="margin-top:8px">${(d.verificaciones || []).filter((v) => v !== vLast).map((v) => `<div class="list-item small">${badge({ pendiente: ['Pendiente', 'warn'], aprobada: ['Aprobada', 'ok'], rechazada: ['Rechazada', 'danger'] }[v.estado], v.estado)}<div class="grow">${fecha(v.creado)}${v.nombreCompleto ? ' · <span data-noi18n>' + esc(v.nombreCompleto) + '</span>' : ''}${v.motivo ? ' · ' + esc(v.motivo) : ''}</div></div>`).join('')}</div></details>` : ''}
         </section>`;
       const est = p.estado;
@@ -679,7 +680,7 @@
           </div>
           ${d.pausadoPorVerificacion ? `<div class="notice warn">${icon('clock')}<span>Pausado solo: no mandó la verificación dentro de los 7 días. Vuelve a publicarse solo cuando la mande.</span></div>` : ''}
           ${d.verificacionLimite ? `<div class="notice warn">${icon('clock')}<span>Publicado sin verificar: tiene hasta el <strong>${fecha(d.verificacionLimite)}</strong> para mandar la verificación. Si no, se pausa solo.</span></div>` : ''}
-          ${est !== 'publicado' && p.verificacion !== 'verificada' ? `<p class="tiny muted">${['sin_enviar', 'rechazada'].includes(p.verificacion) ? 'Todavía no mandó la verificación: podés publicarlo igual. No tiene plazo para mandarla (pedísela vos cuando quieras).' : 'Mandó la verificación y todavía no la revisaste: podés publicarlo igual.'}</p>` : ''}
+          ${est !== 'publicado' && p.verificacion !== 'verificada' ? `<p class="tiny muted">${['sin_enviar', 'rechazada'].includes(p.verificacion) ? 'Todavía no está verificada: podés publicarlo igual. Se la pedís por email cuando quieras.' : 'Mandó la verificación y todavía no la revisaste: podés publicarlo igual.'}</p>` : ''}
         </section>`;
       const fotos = d.fotos || [];
       const fotosCard = `<section class="card stack" style="gap:12px">
@@ -1585,12 +1586,26 @@
       if (el.dataset.d === 'aprobar') HH.confirm({ title: 'Aprobar identidad', text: 'Confirmás que la selfie coincide con el documento y que es mayor de 18 años. Si el perfil está en revisión, se publica.', okLabel: 'Aprobar', onOk: () => run('aprobar', '') });
       else pedirMotivo({ title: 'Rechazar verificación', intro: 'Le mandamos el motivo por email y puede volver a enviar las fotos del documento y la selfie.', motivos: MOTIVOS_VERIF, okLabel: 'Rechazar', cls: 'danger', onOk: (m, re) => run('rechazar', m, re) });
     },
+    // 03/12/2026 (Juan): la verificación sale del panel; él la pide por email y la marca acá (POST …/verificacion 'marcar')
+    prodVerifManual(el) {
+      const id = el.dataset.id;
+      HH.modal({ title: 'Marcar como verificada', body: `<div class="stack" style="gap:12px">
+          <p class="small">Confirmás que viste su documento y que es mayor de 18 años. Le avisamos por email y en su panel; si el perfil está en revisión, se publica.</p>
+          <div class="field"><label for="acVNom">Nombre completo, como figura en el documento <span class="muted" style="font-weight:500">(opcional; no se publica)</span></label><input class="input" id="acVNom" maxlength="120" autocomplete="off" spellcheck="false"></div>
+        </div>`, actions: [{ label: 'Cancelar', cls: 'ghost', action: 'closeModal' }, { label: 'Marcar verificada', cls: 'ok', onClick: (btn) => {
+          const nombreCompleto = String(document.getElementById('acVNom').value || '').trim();
+          if (btn) btn.disabled = true;
+          HH.api('POST', '/acompanantes/' + encodeURIComponent(id) + '/verificacion', { decision: 'marcar', nombreCompleto })
+            .then((r) => { HH.closeModal(); const est = r && r.perfil && r.perfil.estado; HH.toast(est === 'publicado' ? 'Verificada: el perfil quedó publicado' : 'Verificada: le avisamos por email', { type: 'ok' }); after(['acd:' + id, 'ac']); })
+            .catch((e) => { if (btn) btn.disabled = false; fail(e); });
+        } }] });
+    },
     prodPerfilEstado(el) {
       const id = el.dataset.id; const to = el.dataset.e; const k = 'acd:' + id;
       const run = (motivo, reenable) => HH.api('POST', '/acompanantes/' + encodeURIComponent(id) + '/estado', { estado: to, motivo })
         .then(() => { HH.closeModal(); HH.toast({ publicado: 'Perfil publicado', pausado: 'Perfil pausado', suspendido: 'Perfil suspendido', rechazado: 'Perfil rechazado' }[to] + ': le avisamos por email', { type: 'ok' }); after([k, 'ac']); })
         .catch((e) => { if (reenable) reenable(); fail(e); });
-      if (to === 'publicado') HH.confirm({ title: 'Publicar perfil', text: el.dataset.sinverif ? '<span>El perfil pasa a verse en el sitio.</span> <span>Todavía no mandó la verificación de identidad. No tiene plazo: la carga cuando quiera desde su panel.</span>' : 'El perfil pasa a verse en el sitio.', okLabel: 'Publicar', onOk: () => run('') });
+      if (to === 'publicado') HH.confirm({ title: 'Publicar perfil', text: el.dataset.sinverif ? '<span>El perfil pasa a verse en el sitio.</span> <span>Todavía no está verificada. Se la pedís por email cuando quieras.</span>' : 'El perfil pasa a verse en el sitio.', okLabel: 'Publicar', onOk: () => run('') });
       else if (to === 'pausado') pedirMotivo({ title: 'Pausar perfil', intro: 'El perfil deja de verse en el sitio hasta que lo vuelvas a publicar. El motivo es opcional.', motivos: [], okLabel: 'Pausar', requerido: false, onOk: run });
       else if (to === 'suspendido') pedirMotivo({ title: 'Suspender perfil', intro: 'El perfil deja de verse. Usalo ante incumplimientos de las normas.', motivos: MOTIVOS_PERFIL, okLabel: 'Suspender', cls: 'danger', onOk: run });
       else pedirMotivo({ title: 'Rechazar perfil', intro: 'Le mandamos el motivo para que lo corrija y lo vuelva a enviar.', motivos: MOTIVOS_PERFIL, okLabel: 'Rechazar', cls: 'danger', onOk: run });

@@ -330,7 +330,13 @@ export function createAsistente({ pool, creditos, planes, privado, telegram, llm
       if (pend.length === 1) p = pend[0];
       else {
         await pool.query('UPDATE asistente_conversaciones SET comprobante_pendiente = $2 WHERE id = $1', [conv.id, msg.id]);
-        if (!pend.length) return decir(conv, 'comprobanteSinPedido');
+        // 03/12/2026 (Juan, captura de una acompañante): una imagen sin pedido pendiente no es un comprobante (era una
+        // captura del panel y le pidió "el código SR-1234"). Queda guardada por si después manda un código; contesta la
+        // IA, agrupada con lo que escriba después (sin ver la imagen).
+        if (!pend.length) {
+          if (esperaAgrupar > 0) { turnoAgrupado(conv, msg.id); return null; }
+          return turnoIa(conv);
+        }
         return decir(conv, 'comprobanteCual', { lista: pend.map((x) => `${x.codigo} (${packDe(x, conv.idioma)})`).join(', ') });
       }
     }

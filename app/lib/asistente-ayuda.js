@@ -23,14 +23,8 @@ export const AYUDA = Object.freeze({
     + 'La primera vez que entrás al panel te guiamos paso a paso ({url}/panel/primeros-pasos).\n'
     + 'Solo para acompañantes mayores de 18. Con el plan Bronce publicás gratis.',
 
-  verificacion: 'La verificación de identidad se manda desde {url}/panel/verificacion con tu nombre completo, como figura en tu documento (no se publica), y tres fotos:\n'
-    + '- Una foto del frente de tu documento (DNI o pasaporte), que se lean el nombre y la fecha de nacimiento.\n'
-    + '- Una foto del dorso de tu documento, completo y sin reflejos.\n'
-    + '- Una selfie sosteniendo tu documento al lado de la cara, con buena luz.\n'
-    + 'Confirmamos que sos vos y que sos mayor de 18. La selfie y el documento nunca se publican ni se comparten, y se borran a los 3 meses. '
-    + 'Te avisamos por email cuando la revisemos. Si te equivocaste de archivo, podés mandarla de nuevo. '
-    + 'No hace falta para publicar tu perfil: la mandás cuando quieras desde tu panel.',
-
+  // 03/12/2026 (Juan): la verificación ya no está en el panel; se la pide el equipo por email.
+  verificacion: 'La verificación de identidad no hace falta para publicar tu perfil. Te la pedimos nosotros por email, con los pasos para mandarla.',
   publicar: 'Tu perfil pasa solo a revisión cuando está completo: nombre artístico, género, fecha de nacimiento, provincia y ciudad, '
     + 'tu WhatsApp o tu usuario de Telegram, al menos 3 fotos y tu email confirmado. No hay que tocar ningún botón. '
     + 'En {url}/panel ves qué te falta, con un botón "Completar" en cada cosa, y en {url}/panel/primeros-pasos lo hacés paso a paso. '
@@ -146,7 +140,6 @@ export const AYUDA = Object.freeze({
     + '- Mis números: {url}/panel/numeros\n'
     + '- Mi perfil: {url}/panel/perfil\n'
     + '- Fotos (y videos): {url}/panel/fotos\n'
-    + '- Verificación: {url}/panel/verificacion\n'
     + '- Historias: {url}/panel/historias\n'
     + '- Plan: {url}/panel/plan\n'
     + '- Destacado: {url}/panel/destacado\n'

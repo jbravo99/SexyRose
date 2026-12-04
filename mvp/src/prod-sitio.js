@@ -46,7 +46,6 @@
     { grupo: 'Mi aviso', tabs: [
       { id: 'perfil', label: 'Mi perfil', icon: 'user' },
       { id: 'fotos', label: 'Fotos', icon: 'image' },
-      { id: 'verificacion', label: 'Verificación', icon: 'shield' },
       { id: 'historias', label: 'Historias', icon: 'camera' },
     ] },
     { grupo: 'Visibilidad', tabs: [
@@ -688,7 +687,7 @@
     // Primeros pasos: la primera vez que entra al panel (una vez por carga) va a la guía mientras el servidor lo pida
     if (S.yo.guia && S.yo.guia.abrir && !S.guiaVista) { S.guiaVista = true; HH.go(GUIA_GO, { replace: true }); return false; }
     const tab = PANEL_TABS.some((t) => t.id === b) ? b : 'resumen';
-    const views = { resumen: panelResumen, numeros: () => panelNumeros(parts[2]), perfil: panelPerfil, fotos: panelFotos, verificacion: panelVerif, historias: panelHistorias, plan: panelPlan, creditos: panelCreditos, destacado: panelDestacado, avisos: panelAvisos, cuenta: panelCuenta, contenido: () => (HH.spContenido ? HH.spContenido.panel() : ''), pedidos: () => (HH.spClientes ? HH.spClientes.panelPedidos(parts[2]) : '') };
+    const views = { resumen: panelResumen, numeros: () => panelNumeros(parts[2]), perfil: panelPerfil, fotos: panelFotos, historias: panelHistorias, plan: panelPlan, creditos: panelCreditos, destacado: panelDestacado, avisos: panelAvisos, cuenta: panelCuenta, contenido: () => (HH.spContenido ? HH.spContenido.panel() : ''), pedidos: () => (HH.spClientes ? HH.spClientes.panelPedidos(parts[2]) : '') };
     if (tab === 'fotos' || tab === 'historias') setTimeout(vigilarVideos, 0);
     return panelLayout(tab, views[tab]());
   }
@@ -809,7 +808,7 @@
     return `<div class="notice info sp-yo-aviso">${icon('info')}<div class="grow stack" style="gap:10px;min-width:0"><span>${txt}</span>${faltaLista(p, true)}${guiaAplica(p) ? `<a class="btn sm sp-guia-cta" href="${GUIA_GO}" data-go="${GUIA_GO}">${icon('arrowRight')} <span>Seguir con los pasos</span></a>` : ''}</div></div>`;
   }
   // Mismo punto de aviso que tenía la barra inferior en "Mi panel" (rechazo, pausa por saldo, avisos o pedidos sin leer)
-  const yoDot = () => { const p = (S.yo && S.yo.perfil) || {}; return !!S.yo && (p.estado === 'rechazado' || p.verificacion === 'rechazada' || !!p.pausadoPorSaldo || !!p.pausadoPorVerificacion || !!p.verificacionLimite || noLeidas() > 0 || (S.yo.pedidosNoLeidos || 0) > 0); };
+  const yoDot = () => { const p = (S.yo && S.yo.perfil) || {}; return !!S.yo && (p.estado === 'rechazado' || !!p.pausadoPorSaldo || !!p.pausadoPorVerificacion || !!p.verificacionLimite || noLeidas() > 0 || (S.yo.pedidosNoLeidos || 0) > 0); };
   function miPerfilView() {
     if (!VP.data || VP.de !== S.yo.id || HH.db !== VP.db) {
       if (!VP.cargando && !VP.err) loadVP();
@@ -1408,7 +1407,6 @@
         <ol class="sp-steps small">
           <li><span>Creá tu cuenta y confirmá tu email.</span></li>
           <li><span>Completá tu perfil y subí al menos 3 fotos.</span></li>
-          <li><span>Mandá las fotos de tu documento y una selfie para verificar tu identidad: nunca se publican.</span></li>
           <li><span>Cuando está todo completo, tu perfil pasa solo a revisión. Si está todo bien, aparece en el sitio y los clientes te escriben directo por WhatsApp o Telegram.</span></li>
         </ol>
         <div class="sp-prices">${['E', 'D', 'C', 'S'].map((k) => { const v = Number(pr[k] != null ? pr[k] : HH.LEVELS[k].price_usd); return `<div><span class="small muted">${esc(HH.planName(k))}</span><strong>${v ? `<span class="num">${fmtCr(v)}</span> <span class="small">créditos</span>` : '<span>Gratis</span>'}</strong></div>`; }).join('')}</div>
@@ -1462,7 +1460,7 @@
   }
   function panelLayout(tab, main) {
     const p = S.yo.perfil; const d = yoDatos();
-    const cnt = { resumen: (p.faltantes || []).length, verificacion: p.verificacion === 'sin_enviar' || p.verificacion === 'rechazada' ? 1 : 0, fotos: (p.fotos || []).length < 3 ? 1 : 0, avisos: noLeidas(), plan: p.pausadoPorSaldo ? 1 : 0, pedidos: S.yo.pedidosNoLeidos || 0 };
+    const cnt = { resumen: (p.faltantes || []).length, fotos: (p.fotos || []).length < 3 ? 1 : 0, avisos: noLeidas(), plan: p.pausadoPorSaldo ? 1 : 0, pedidos: S.yo.pedidosNoLeidos || 0 };
     const link = (t) => `<a href="#panel.${t.id}" data-go="#panel.${t.id}" class="${t.id === tab ? 'active' : ''}"${t.id === tab ? ' aria-current="page"' : ''}>${icon(t.icon)}<span>${t.label}</span>${cnt[t.id] ? `<span class="count">${cnt[t.id]}</span>` : ''}</a>`;
     const nav = PANEL_GRUPOS.map((g) => `<div class="dash-nav-h">${g.grupo}</div>` + g.tabs.map(link).join('')).join('');
     // Celular (17/11/2026): botón con la sección actual que abre las mismas secciones agrupadas que la barra lateral
@@ -1567,18 +1565,17 @@
     const p = S.yo.perfil; const [cls, label, txt0] = ESTADO_PERFIL[p.estado] || ESTADO_PERFIL.borrador;
     // Pausado por la verificación: la línea de estado queda la general; el motivo y el botón van en el aviso de abajo
     const txt = p.pausadoPorSaldo ? 'Tu perfil no se ve porque no alcanzaron los créditos para renovar tu plan.' : txt0;
-    const [vcls, vlabel] = VERIF[p.verificacion] || VERIF.sin_enviar;
     const f = p.faltantes || [];
-    const motivo = p.motivoRechazo || (p.ultimaVerificacion && p.ultimaVerificacion.estado === 'rechazada' ? p.ultimaVerificacion.motivo : '');
+    // 03/12/2026 (Juan): sin la sección Verificación en el panel; se la pide él por email. Acá ya no se muestra.
+    const motivo = p.motivoRechazo || '';
     const pl = planEf(); const subs = ((S.yo.plan || {}).suscripciones || []).filter((s) => s.vigente || s.estado === 'activa');
     return head('Mi panel', 'Hola, <span data-noi18n>' + esc(yoDatos().displayName || '') + '</span>', '', vpBtn()) + `
       ${f.length ? faltaCard(p) : ''}
       <div class="card stack" style="gap:12px">
         <div class="row between"><div class="card-title">Estado de tu perfil</div>${badge(cls, label)}</div>
         <p class="small muted" style="margin:0">${txt}</p>
-        ${plazoVerif(p, true)}
-        ${motivo && (p.estado === 'rechazado' || p.verificacion === 'rechazada' || p.estado === 'borrador') ? `<div class="notice danger">${icon('alert')}<span><strong>Motivo:</strong> <span data-noi18n>${esc(motivo)}</span></span></div>` : ''}
-        <div class="row" style="gap:8px">${badge(vcls, '<span>Verificación:</span> <span>' + vlabel + '</span>')}${badge(S.yo.emailVerificado ? 'ok' : 'warn', S.yo.emailVerificado ? 'Email confirmado' : 'Email sin confirmar')}</div>
+        ${motivo && (p.estado === 'rechazado' || p.estado === 'borrador') ? `<div class="notice danger">${icon('alert')}<span><strong>Motivo:</strong> <span data-noi18n>${esc(motivo)}</span></span></div>` : ''}
+        <div class="row" style="gap:8px">${badge(S.yo.emailVerificado ? 'ok' : 'warn', S.yo.emailVerificado ? 'Email confirmado' : 'Email sin confirmar')}</div>
         ${p.estado === 'publicado' ? `<div class="switch-row" style="border:0;padding:0"><div><div class="t">Ocultar mi perfil</div><div class="s">${p.oculto ? 'Tu perfil está oculto: nadie lo ve en el sitio.' : 'Lo sacás del sitio cuando quieras, sin perder nada.'}</div></div><button type="button" class="switch" role="switch" aria-checked="${!!p.oculto}" data-action="spOcultar" aria-label="Ocultar mi perfil"></button></div>` : ''}
       </div>
       <div class="card stack" style="gap:8px">
@@ -1705,7 +1702,7 @@
         ${prog}
         <h2 class="sp-g-h">${titulo}</h2>
         ${body}
-        ${P.id === 'listo' ? '' : `<p class="center sp-g-luego"><button type="button" class="btn ghost sm" data-action="spGuiaDespues">Seguir después</button></p>`}
+        ${P.id === 'listo' ? '' : `<p class="center sp-g-luego"><button type="button" class="btn ok sm" data-action="spGuiaDespues">Seguir después</button></p>`}
       </div>`;
   }
   // Paso 1: solo los datos obligatorios, con los mismos campos (y ids) que Panel → Mi perfil
@@ -2580,8 +2577,8 @@
   };
   // Adónde lleva cada aviso (sección del panel; 'resumen' = /panel). Lo usan Avisos y la campana del encabezado.
   const NOTIF_LINK = { creditos_acreditados: 'creditos', pedido_rechazado: 'creditos', saldo_insuficiente: 'creditos', perfil_pausado: 'creditos', renovacion_pendiente: 'plan', plan_comprado: 'plan', plan_renovado: 'plan', plan_asignado: 'plan', plan_vence: 'plan', plan_vencio: 'plan', destacado: 'destacado',
-    perfil_en_revision: 'resumen', verificacion_aprobada: 'verificacion', perfil_publicado: 'mi-perfil', verificacion_rechazada: 'verificacion', perfil_rechazado: 'resumen',
-    verificacion_plazo: 'verificacion', verificacion_vencida: 'verificacion' };
+    perfil_en_revision: 'resumen', verificacion_aprobada: 'resumen', perfil_publicado: 'mi-perfil', verificacion_rechazada: 'resumen', perfil_rechazado: 'resumen',
+    verificacion_plazo: 'resumen', verificacion_vencida: 'resumen' };
   const notifGo = (x) => { const to = NOTIF_LINK[x && x.tipo]; return !to ? '' : to === 'resumen' ? '#panel' : '#panel.' + to; };
   const notifTit = (x) => (x && x.titulo) || (NOTIF[x && x.tipo] || [0, 0, 'Aviso'])[2];
   // Texto del aviso: el motivo que escribió el admin ("… Motivo: …") va tal cual, sin traducir; el resto se traduce
@@ -3328,7 +3325,7 @@
     return `<div class="pc2" data-pc2="${esc(p.userId)}">
       <a class="pc2-link" href="#perfil.${esc(p.slug)}" data-go="#perfil.${esc(p.slug)}" data-imp="${esc(p.userId)}" aria-label="Ver perfil de ${esc(p.displayName)}">
         <div class="pc2-media">${img}${vid}</div>
-        ${p.verified === 'verified' ? `<span class="pc2-ver" title="Edad e identidad verificadas al publicar">${icon('check')}</span>` : ''}
+        ${p.verified === 'verified' ? `<span class="pc2-ver" title="Identidad verificada">${icon('check')}</span>` : ''}
         ${HH.isStar(p.userId) ? `<span class="pc2-starb">${icon('star')} Star</span>` : ''}
         ${dest && varB ? `<span class="pc2-destb${p.verified === 'verified' ? '' : ' sinver'}">${icon('sparkles')}<span>Destacado</span></span>` : ''}
         <div class="pc2-info">${(dest && !varB) || (HH.esVirtual && HH.esVirtual(p)) ? `<div class="pc2-tags">${dest && !varB ? `<span class="pc2-dest">${icon('sparkles')}<span>Destacado</span></span>` : ''}${HH.esVirtual && HH.esVirtual(p) ? '<span class="pc2-virt">Virtual</span>' : ''}</div>` : ''}<div class="pc2-name" data-noi18n>${esc(p.displayName)}</div>${lugar ? `<div class="pc2-loc" data-noi18n>${esc(lugar)}</div>` : ''}${tripCard(p)}</div>
@@ -3719,6 +3716,8 @@
       ['Revisamos tu perfil. Ya se ve en el sitio. Tenés hasta el {x} para verificar tu identidad desde tu panel. Si no, tu perfil se pausa hasta que la mandes.', 'We reviewed your profile. It is now shown on the site. You have until {x} to verify your identity from your dashboard. Otherwise, your profile is paused until you send it.', 'Revisamos seu perfil. Ele já aparece no site. Você tem até {x} para verificar sua identidade pelo seu painel. Se não, seu perfil fica pausado até você enviar.'],
       ['Revisamos tu perfil. Quedó aprobado. Todavía no se ve en el sitio: abrimos muy pronto. Tenés hasta el {x} para verificar tu identidad desde tu panel. Si no, tu perfil se pausa hasta que la mandes.', 'We reviewed your profile. It is approved. It is not on the site yet: we open very soon. You have until {x} to verify your identity from your dashboard. Otherwise, your profile is paused until you send it.', 'Revisamos seu perfil. Ele foi aprovado. Ainda não aparece no site: abrimos muito em breve. Você tem até {x} para verificar sua identidade pelo seu painel. Se não, seu perfil fica pausado até você enviar.'],
       ['No pudimos aprobar tu verificación. Podés volver a enviar las fotos de tu documento y la selfie desde tu panel. Tenés hasta el {x} para mandarla de nuevo. Si no, tu perfil se pausa hasta que la mandes.', 'We could not approve your verification. You can send the photos of your ID and the selfie again from your dashboard. You have until {x} to send it again. Otherwise, your profile is paused until you send it.', 'Não conseguimos aprovar sua verificação. Você pode enviar de novo as fotos do seu documento e a selfie pelo seu painel. Você tem até {x} para enviar de novo. Se não, seu perfil fica pausado até você enviar.'],
+      ['No pudimos aprobar tu verificación. Te vamos a escribir por email para pedírtela de nuevo. Tenés hasta el {x} para mandarla de nuevo. Si no, tu perfil se pausa hasta que la mandes.', 'We could not approve your verification. We will email you to ask for it again. You have until {x} to send it again. Otherwise, your profile is paused until you send it.', 'Não conseguimos aprovar sua verificação. Vamos te escrever por e-mail para pedir de novo. Você tem até {x} para enviar de novo. Se não, seu perfil fica pausado até você enviar.'],
+      ['No pudimos aprobar tu verificación. Te vamos a escribir por email para pedírtela de nuevo.', 'We could not approve your verification. We will email you to ask for it again.', 'Não conseguimos aprovar sua verificação. Vamos te escrever por e-mail para pedir de novo.'],
       ['No pudimos aprobar tu verificación. Podés volver a enviar las fotos de tu documento y la selfie desde tu panel.', 'We could not approve your verification. You can send the photos of your ID and the selfie again from your dashboard.', 'Não conseguimos aprovar sua verificação. Você pode enviar de novo as fotos do seu documento e a selfie pelo painel.'],
       ['Tu perfil no fue aprobado', 'Your profile was not approved', 'Seu perfil não foi aprovado'],
       ['No pudimos aprobar tu perfil. Corregí lo necesario desde tu panel: cuando guardes los cambios, tu perfil vuelve solo a revisión.', 'We could not approve your profile. Fix what is needed from your dashboard: when you save the changes, your profile goes back to review automatically.', 'Não conseguimos aprovar seu perfil. Corrija o necessário pelo painel: quando você salvar as mudanças, seu perfil volta sozinho para revisão.'],

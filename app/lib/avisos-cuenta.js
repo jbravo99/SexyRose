@@ -25,11 +25,12 @@ const fmtPlazo = new Intl.DateTimeFormat('es-AR', { timeZone: 'America/Argentina
 export const fechaPlazo = (d) => (d ? fmtPlazo.format(new Date(d)) : '');
 const plazoTxt = (plazo) => `Tenés hasta el ${plazo} para verificar tu identidad desde tu panel. Si no, tu perfil se pausa hasta que la mandes.`;
 const LINK_EMAIL = {
-  perfil_en_revision: '/panel', verificacion_aprobada: '/panel/verificacion', perfil_publicado: '/panel/mi-perfil',
-  verificacion_rechazada: '/panel/verificacion', perfil_rechazado: '/panel',
-  verificacion_plazo: '/panel/verificacion', verificacion_vencida: '/panel/verificacion',
+  // 03/12/2026 (Juan): el panel ya no tiene la sección Verificación (la pide él por email): esos avisos llevan al panel
+  perfil_en_revision: '/panel', verificacion_aprobada: '/panel', perfil_publicado: '/panel/mi-perfil',
+  verificacion_rechazada: '/panel', perfil_rechazado: '/panel',
+  verificacion_plazo: '/panel', verificacion_vencida: '/panel',
 };
-const BOTON = { perfil_publicado: 'Ver mi perfil', verificacion_rechazada: 'Ir a mi verificación', verificacion_plazo: 'Verificar mi identidad', verificacion_vencida: 'Verificar mi identidad' };
+const BOTON = { perfil_publicado: 'Ver mi perfil' };
 
 // Cada aviso: tipo, titulo y texto de la notificación; el email repite el título y los mismos párrafos.
 export const avisos = {
@@ -47,7 +48,7 @@ export const avisos = {
       prelanzamiento ? `Quedó aprobado. ${ABRIMOS_PRONTO}` : 'Ya se ve en el sitio.', ...(plazo ? [plazoTxt(plazo)] : [])]),
   // plazo: si su perfil está publicado y todavía corre el plazo para mandarla
   verificacionRechazada: (motivo, { plazo = '' } = {}) => aviso('verificacion_rechazada', 'Tu verificación no fue aprobada',
-    ['No pudimos aprobar tu verificación.', 'Podés volver a enviar las fotos de tu documento y la selfie desde tu panel.',
+    ['No pudimos aprobar tu verificación.', 'Te vamos a escribir por email para pedírtela de nuevo.',
       ...(plazo ? [`Tenés hasta el ${plazo} para mandarla de nuevo. Si no, tu perfil se pausa hasta que la mandes.`] : [])], motivo),
   plazoVerificacion: (plazo) => aviso('verificacion_plazo', 'Te quedan 2 días para verificarte', [plazoTxt(plazo)]),
   verificacionVencida: () => aviso('verificacion_vencida', 'Tu perfil quedó pausado',

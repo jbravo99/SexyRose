@@ -677,6 +677,10 @@ HH.I18N = {
 "Each advertiser is responsible for their ad. If you see something that breaks the rules, report it.",
 "Cada anunciante é responsável pelo seu anúncio. Se vir algo que não cumpre as regras, denuncie."
 ],
+"Cada perfil se revisa antes de publicarse": [
+"Every profile is reviewed before it goes live",
+"Cada perfil é revisado antes de ser publicado"
+],
 "Cada vez que alguien compra tu contenido": [
 "Every time someone buys your content",
 "Toda vez que alguém compra seu conteúdo"
@@ -2792,6 +2796,10 @@ HH.I18N = {
 "Identidad falsa o fotos de otra persona": [
 "Fake identity or someone else's photos",
 "Identidade falsa ou fotos de outra pessoa"
+],
+"Identidad verificada": [
+"Identity verified",
+"Identidade verificada"
 ],
 "Idioma": [
 "Language",
@@ -5152,6 +5160,10 @@ HH.I18N = {
 "Resumen": [
 "Summary",
 "Resumo"
+],
+"Revisamos cada perfil antes de publicarlo. La insignia de verificada indica que además confirmamos su edad e identidad. Nada de esto garantiza su conducta ni lo que publique después.": [
+"We review every profile before publishing it. The verified badge means we also confirmed their age and identity. None of this guarantees their conduct or what they publish later.",
+"Revisamos cada perfil antes de publicá-lo. O selo de verificada indica que também confirmamos a idade e a identidade. Nada disso garante a conduta nem o que for publicado depois."
 ],
 "Revisión manual: algo no coincide o no se pudo leer": [
 "Manual review: something doesn't match or couldn't be read",
