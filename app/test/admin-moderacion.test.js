@@ -287,6 +287,48 @@ describe('admin: créditos y ficha', () => {
     assert.equal((await adm(`/acompanantes/${crypto.randomUUID()}/extra`)).status, 404);
   });
 
+  test('ficha: borrar una foto y un video del perfil (fila + archivos), sin tocar los de otra', async () => {
+    const v = await vendedora({ plan: 'C', conectar: false });
+    const otra = await vendedora({ plan: 'C', conectar: false });
+    const jpg = await sharp({ create: { width: 800, height: 1000, channels: 3, background: { r: 200, g: 60, b: 120 } } }).jpeg().toBuffer();
+    const subir = async (cookie) => {
+      const fd = new FormData(); fd.append('foto', new Blob([jpg], { type: 'image/jpeg' }), 'f.jpg');
+      const r = await fetch(`${BASE}/api/cuenta/fotos`, { method: 'POST', body: fd, headers: { cookie, 'x-sr': '1', origin: BASE } });
+      assert.ok([200, 201].includes(r.status), await r.clone().text());
+    };
+    await subir(v.cookie); await subir(v.cookie); await subir(otra.cookie);
+    const ficha = await admJson(`/acompanantes/${v.id}`);
+    assert.equal(ficha.fotos.length, 2);
+    const [f1] = ficha.fotos;
+    const { rows: [k] } = await db.query('SELECT clave, clave_mini FROM fotos WHERE id = $1', [f1.id]);
+    const media = (c) => fs.access(path.join(tmpData, 'media', c)).then(() => true, () => false);
+    assert.equal(await media(k.clave), true);
+    // La foto de otra acompañante no se borra con el id de esta
+    const fOtra = (await admJson(`/acompanantes/${otra.id}`)).fotos[0];
+    assert.equal((await adm(`/acompanantes/${v.id}/fotos/${fOtra.id}`, { method: 'DELETE' })).status, 404);
+    // Sin el encabezado del panel no borra
+    assert.equal((await adm(`/acompanantes/${v.id}/fotos/${f1.id}`, { method: 'DELETE', headers: { 'x-sr-admin': '' } })).status >= 400, true);
+    assert.equal((await adm(`/acompanantes/${v.id}/fotos/${f1.id}`, { method: 'DELETE' })).status, 200);
+    assert.equal((await adm(`/acompanantes/${v.id}/fotos/${f1.id}`, { method: 'DELETE' })).status, 404);
+    const despues = await admJson(`/acompanantes/${v.id}`);
+    assert.deepEqual(despues.fotos.map((f) => f.id), [ficha.fotos[1].id]);
+    assert.equal(await media(k.clave), false); assert.equal(await media(k.clave_mini), false);
+    assert.equal((await admJson(`/acompanantes/${otra.id}`)).fotos.length, 1);
+    // El perfil sigue publicado aunque quede con menos de 3 fotos
+    assert.equal(despues.perfil.estado, 'publicado');
+
+    // Video (fila cargada a mano: el procesamiento necesita ffmpeg) con el clip de la tarjeta saliendo de él
+    const { rows: [vid] } = await db.query("INSERT INTO videos (cuenta_id, estado, url, segundos) VALUES ($1, 'listo', '/media/x.mp4', 12) RETURNING id", [v.id]);
+    await db.query("INSERT INTO previews (cuenta_id, video_id, estado) VALUES ($1, $2, 'listo')", [v.id, vid.id]);
+    assert.equal((await adm(`/acompanantes/${otra.id}/videos/${vid.id}`, { method: 'DELETE' })).status, 404);
+    assert.equal((await adm(`/acompanantes/${v.id}/videos/${vid.id}`, { method: 'DELETE' })).status, 200);
+    const dv = await admJson(`/acompanantes/${v.id}/videos`);
+    assert.equal(dv.videos.length, 0); assert.equal(dv.preview, null);
+    assert.equal((await adm(`/acompanantes/${v.id}/videos/${vid.id}`, { method: 'DELETE' })).status, 404);
+    const acc = await admJson(`/acciones?tipo=acompanante&id=${v.id}`);
+    assert.deepEqual(acc.items.map((a) => a.accion), ['borrar_video', 'borrar_foto']);
+  });
+
   test('el resumen cuenta pedidos personalizados e interesados', async () => {
     const r = await admJson('/resumen');
     assert.ok(r.pedidosPersonalizados && typeof r.pedidosPersonalizados.abiertos === 'number');

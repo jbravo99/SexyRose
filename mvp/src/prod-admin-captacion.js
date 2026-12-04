@@ -64,7 +64,9 @@
     else if (!chs.length) cuerpo = `<div class="notice warn">${icon('alert')}<span>No hay chips de captación activos. Agregá uno o sacale la pausa en <a href="#admin.mensajeria.whatsapp" data-go="#admin.mensajeria.whatsapp">WhatsApp</a>.</span></div>`;
     else if (!k.cupo) cuerpo = `<div class="notice ok">${icon('checkCircle')}<span>${chs.some((c) => c.cupo > 0) ? `El chip ${esc(ch.letra)} ya mandó sus ${k.porDia} de hoy. Elegí otro chip arriba.` : 'Listo por hoy: todos los chips mandaron su cupo. Mañana se arma la cola nueva.'}</span></div>`;
     else if (!k.items.length) cuerpo = `<div class="notice">${icon('info')}<span>No quedan contactos pendientes. Revisá los de "Para revisar" o importá una planilla nueva.</span></div>`;
-    else cuerpo = `<div class="list">${k.items.map(filaCola).join('')}</div>`;
+    // Actualizar desde abajo (3/12/2026, Juan): recarga la cola y lo deja en el último número, no arriba de todo
+    else cuerpo = `<div class="list">${k.items.map(filaCola).join('')}</div>
+        <div class="row" style="justify-content:center"><button type="button" class="btn ghost sm" data-action="capRecargar" data-k="abajo">${icon('refresh')} Actualizar</button></div>`;
     return `<section class="card stack" style="gap:12px" id="capCola">
         <div class="row between" style="gap:10px;flex-wrap:wrap"><div class="card-title">${icon('send')} ${ch ? `Cola del chip ${esc(ch.letra)}` : 'Los del día'}</div>
           <a class="small" href="#admin.mensajeria.whatsapp" data-go="#admin.mensajeria.whatsapp">Cupos por chip</a></div>
@@ -229,6 +231,19 @@
       const k = el.dataset.k;
       if (k === 'lista') load(listaKey(), listaPath(), true);
       else recargarTodo();
+      // Botón de abajo de la cola: cuando termina de cargar, baja hasta el último número de la cola
+      if (k === 'abajo') {
+        const t0 = Date.now();
+        const esperar = () => {
+          if (S.loading.cap && Date.now() - t0 < 20000) { setTimeout(esperar, 100); return; }
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            const items = document.querySelectorAll('#capCola .cap-item');
+            const dest = items.length ? items[items.length - 1] : document.getElementById('capCola');
+            if (dest) dest.scrollIntoView({ block: 'center' });
+          }));
+        };
+        setTimeout(esperar, 50);
+      }
     },
     capRes(el) { S.capRes = el.dataset.v; HH.refresh(); },
     capFiltro(el) { S.capf = el.dataset.f; load(listaKey(), listaPath()); HH.refresh(); },

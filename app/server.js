@@ -1170,7 +1170,7 @@ ${partes.join('\n') || '<p class="muted">No hay textos modificados en esta pági
   admin.use('/api', createAdminSeoRouter({ pool, apiPost, datosPath: datosSeoDe(archivoSpaSitio(config)), siteUrl: config.siteUrl || '' })); // Admin → SEO
   admin.use('/api', createAdminContenidoRouter({ contenido, apiPost, log })); // venta de contenido: cuenta de comisión y ventas
   // Moderación de pedidos personalizados y chats, interesados, créditos de todas y ficha completa (admin, 13/11/2026)
-  const moderacionAdmin = createAdminModeracionRouter({ pool, storage, contenido, destacadas, apiPost, adminUser: config.adminUser || 'admin', invalidar: () => invalidarSitio(), log });
+  const moderacionAdmin = createAdminModeracionRouter({ pool, storage, contenido, destacadas, videos, apiPost, adminUser: config.adminUser || 'admin', invalidar: () => invalidarSitio(), log });
   admin.use('/api', moderacionAdmin.router);
   // Eliminar la cuenta de una acompañante (todo, con sus archivos) + registro de cuentas eliminadas (db/260)
   const cuentasEliminadas = createCuentasEliminadas({

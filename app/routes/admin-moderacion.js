@@ -14,8 +14,11 @@
 //   GET    /acompanantes/:id/extra         → destacadas, packs, conexión con Mercado Pago y pedidos personalizados
 //   DELETE /acompanantes/:id/destacadas/:did · DELETE /acompanantes/:id/destacadas/items/:iid
 //   DELETE /acompanantes/:id/packs/:pid
+//   DELETE /acompanantes/:id/fotos/:fid · DELETE /acompanantes/:id/videos/:vid → borra una foto o un video del perfil
+//          (fila + archivos), sin aviso a ella (3/12/2026, Juan)
 //   GET    /acciones?tipo=&id=             → registro de acciones del admin
 import express from 'express';
+import fsp from 'node:fs/promises';
 import { sha256, tokenAleatorio } from '../lib/auth.js';
 import { plantillas, sendMail, urlSitio } from '../lib/mail.js';
 import { montoJson } from '../lib/creditos.js';
@@ -28,7 +31,7 @@ const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; this.expose = true; } }
 const he = (s, m) => new HttpError(s, m);
 
-export function createAdminModeracionRouter({ pool, storage, contenido, destacadas, apiPost, adminUser = 'admin', invalidar = () => {}, log = () => {} }) {
+export function createAdminModeracionRouter({ pool, storage, contenido, destacadas, videos = null, apiPost, adminUser = 'admin', invalidar = () => {}, log = () => {} }) {
   const r = express.Router();
   const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
   const id = (v) => { if (!UUID_RE.test(String(v || ''))) throw he(404, 'No encontrado.'); return v; };
@@ -350,6 +353,41 @@ export function createAdminModeracionRouter({ pool, storage, contenido, destacad
     const { rows: [p] } = await pool.query('SELECT titulo FROM contenido_items WHERE id = $1 AND cuenta_id = $2', [pid, cid]);
     await contenido.borrarItem(cid, pid);
     await registrar(pool, 'borrar_pack', 'acompanante', cid, { packId: pid, titulo: p ? p.titulo : null });
+    invalidar();
+    res.json({ ok: true });
+  }));
+
+  // Fotos y videos del perfil (3/12/2026, Juan: "desde el admin debo poder eliminar imágenes de las acompañantes").
+  // Mismo borrado que hace ella desde su panel (routes/cuenta.js): fila + archivos; si era la Principal, pasa a serlo la
+  // siguiente. Un perfil publicado que queda con menos de 3 fotos sigue publicado (lib/revision-auto.js). Sin aviso a ella.
+  r.delete('/acompanantes/:id/fotos/:fid', apiPost, ah(async (req, res) => {
+    const cid = id(req.params.id); const fid = id(req.params.fid);
+    const { rows: [f] } = await pool.query('DELETE FROM fotos WHERE id = $1 AND cuenta_id = $2 RETURNING clave, clave_mini', [fid, cid]);
+    if (!f) throw he(404, 'Foto no encontrada.');
+    for (const k of [f.clave, f.clave_mini]) {
+      if (!k) continue;
+      try { await storage.del(k); } catch (e) { log('admin: no se pudo borrar el archivo de una foto', k, e.code || e.message); }
+    }
+    await registrar(pool, 'borrar_foto', 'acompanante', cid, { fotoId: fid });
+    log('admin: foto borrada', fid, 'de', cid, 'por', adminUser);
+    invalidar();
+    res.json({ ok: true });
+  }));
+  r.delete('/acompanantes/:id/videos/:vid', apiPost, ah(async (req, res) => {
+    const cid = id(req.params.id); const vid = id(req.params.vid);
+    const { rows: [v] } = await pool.query('DELETE FROM videos WHERE id = $1 AND cuenta_id = $2 RETURNING clave_mp4, clave_poster', [vid, cid]);
+    if (!v) throw he(404, 'Video no encontrado.');
+    for (const k of [v.clave_mp4, v.clave_poster]) {
+      if (!k) continue;
+      try { await storage.del(k); } catch (e) { log('admin: no se pudo borrar el archivo de un video', k, e.code || e.message); }
+    }
+    if (videos) {
+      await fsp.rm(videos.rutaTemporal(vid), { force: true }).catch(() => {});
+      // Si el clip de 5 s de la tarjeta salía de este video, pasa al primer video que le quede (o se borra)
+      await videos.alBorrarVideo(cid, vid).catch((e) => log('preview: al borrar video (admin)', e.message));
+    }
+    await registrar(pool, 'borrar_video', 'acompanante', cid, { videoId: vid });
+    log('admin: video borrado', vid, 'de', cid, 'por', adminUser);
     invalidar();
     res.json({ ok: true });
   }));

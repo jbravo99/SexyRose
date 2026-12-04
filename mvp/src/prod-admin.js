@@ -684,7 +684,7 @@
       const fotos = d.fotos || [];
       const fotosCard = `<section class="card stack" style="gap:12px">
           <div class="row between"><div class="card-title">${icon('image')} Fotos</div><span class="small muted">${fotos.length}</span></div>
-          ${fotos.length ? `<div class="pa-fotos">${fotos.map((f, i) => `<button type="button" class="pa-foto" data-action="prodFoto" data-url="${esc(f.url)}" aria-label="Ver foto ${i + 1}"><img src="${esc(f.urlMini || f.url)}" alt="" loading="lazy">${i === 0 ? '<span class="badge berry pa-foto-tag">Principal</span>' : ''}</button>`).join('')}</div>` : '<p class="small muted">Todavía no subió fotos.</p>'}
+          ${fotos.length ? `<div class="pa-fotos">${fotos.map((f, i) => `<div class="pa-hist"><button type="button" class="pa-foto" data-action="prodFoto" data-url="${esc(f.url)}" aria-label="Ver foto ${i + 1}"><img src="${esc(f.urlMini || f.url)}" alt="" loading="lazy">${i === 0 ? '<span class="badge berry pa-foto-tag">Principal</span>' : ''}</button><button type="button" class="pa-hist-del" data-action="prodFotoBorrar" data-id="${esc(id)}" data-f="${esc(f.id)}" data-n="${fotos.length}" data-p="${i === 0 ? '1' : ''}" aria-label="Borrar foto ${i + 1}" title="Borrar foto">${icon('trash')}</button></div>`).join('')}</div>` : '<p class="small muted">Todavía no subió fotos.</p>'}
           ${(d.historias || []).length ? `<div class="small muted">Historias: ${(d.historias || []).length} (la última el ${fecha(d.historias[0].creado)})</div><div class="pa-fotos">${d.historias.slice(0, 8).map((h) => `<div class="pa-hist">${(h.tipo === 'video'
             ? (h.estado === 'listo' && h.url
               ? `<button type="button" class="pa-foto" data-action="prodHistVideo" data-url="${esc(h.url)}" data-poster="${esc(h.urlMini || '')}" aria-label="Ver historia en video">${h.urlMini ? `<img src="${esc(h.urlMini)}" alt="" loading="lazy">` : ''}<span class="badge neutral" style="position:absolute;right:4px;bottom:4px">${icon('film')} ${h.segundos ? Math.round(h.segundos) + ' s' : 'Video'}</span>${new Date(h.expira) > new Date() ? '<span class="badge ok pa-foto-tag">Activa</span>' : ''}</button>`
@@ -699,7 +699,7 @@
       const vids = (dv && dv.videos) || []; const pv = dv && dv.preview;
       const videosCard = `<section class="card stack" style="gap:12px">
           <div class="row between"><div class="card-title">${icon('film')} Videos</div><span class="small muted">${dv ? vids.length : ''}</span></div>
-          ${!dv ? (S.err[kv] ? `<div class="notice warn">${icon('alert')}<span>${esc(S.err[kv])}</span></div>` : loadingCard(1)) : vids.length ? `<div class="pa-fotos">${vids.map((v, i) => `<figure class="pa-vid" style="margin:0">${v.urlPoster ? `<img src="${esc(v.urlPoster)}" alt="Portada del video ${i + 1}" loading="lazy" style="width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:10px;background:var(--surface-2)">` : `<div class="pa-av-ph" style="aspect-ratio:9/16;border-radius:10px;display:grid;place-items:center">${icon('film')}</div>`}<figcaption class="tiny" style="margin-top:4px">${badge(VID_EST[v.estado], v.estado)} <span class="muted">${seg(v.segundos)}${v.ancho && v.alto ? ' · ' + v.ancho + '×' + v.alto : ''}${mb(v.bytes)}</span>${v.error ? `<div class="tiny" style="color:var(--danger)">${esc(v.error)}</div>` : ''}${v.estado === 'listo' && v.url ? `<div><a class="tiny" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">Ver video</a></div>` : ''}</figcaption></figure>`).join('')}</div>` : '<p class="small muted">No subió videos.</p>'}
+          ${!dv ? (S.err[kv] ? `<div class="notice warn">${icon('alert')}<span>${esc(S.err[kv])}</span></div>` : loadingCard(1)) : vids.length ? `<div class="pa-fotos">${vids.map((v, i) => `<figure class="pa-vid" style="margin:0;position:relative"><button type="button" class="pa-hist-del" data-action="prodVideoBorrar" data-id="${esc(id)}" data-v="${esc(v.id)}" data-clip="${pv && pv.videoId === v.id ? '1' : ''}" aria-label="Borrar video ${i + 1}" title="Borrar video">${icon('trash')}</button>${v.urlPoster ? `<img src="${esc(v.urlPoster)}" alt="Portada del video ${i + 1}" loading="lazy" style="width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:10px;background:var(--surface-2)">` : `<div class="pa-av-ph" style="aspect-ratio:9/16;border-radius:10px;display:grid;place-items:center">${icon('film')}</div>`}<figcaption class="tiny" style="margin-top:4px">${badge(VID_EST[v.estado], v.estado)} <span class="muted">${seg(v.segundos)}${v.ancho && v.alto ? ' · ' + v.ancho + '×' + v.alto : ''}${mb(v.bytes)}</span>${v.error ? `<div class="tiny" style="color:var(--danger)">${esc(v.error)}</div>` : ''}${v.estado === 'listo' && v.url ? `<div><a class="tiny" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">Ver video</a></div>` : ''}</figcaption></figure>`).join('')}</div>` : '<p class="small muted">No subió videos.</p>'}
           ${dv ? `<div class="stack" style="gap:6px"><div class="small"><strong>Clip de la tarjeta (5 s)</strong> ${pv ? badge(VID_EST[pv.estado], pv.estado) : ''}</div>
             ${pv ? `${pv.estado === 'listo' && pv.url ? `<video src="${esc(pv.url)}" muted loop playsinline controls preload="metadata" style="width:140px;aspect-ratio:9/16;object-fit:cover;border-radius:10px;background:#000"></video>` : ''}
               <div class="tiny muted">${pv.elegido ? 'Elegido por ella' : 'Automático (comienzo del primer video)'} · desde el segundo ${seg(pv.inicio)}${pv.actualizado ? ' · ' + fecha(pv.actualizado) : ''}</div>${pv.error ? `<div class="tiny" style="color:var(--danger)">${esc(pv.error)}</div>` : ''}<p class="tiny muted">Se muestra en la tarjeta desde el plan Plata.</p>` : '<p class="tiny muted">Sin clip todavía.</p>'}</div>` : ''}
@@ -1553,6 +1553,24 @@
       HH.confirm({ title: 'Borrar historia', text: 'Se borra la historia (foto o video) y deja de verse en el sitio. No se puede deshacer.', okLabel: 'Borrar', cls: 'danger', onOk: () => {
         HH.api('DELETE', '/acompanantes/' + encodeURIComponent(id) + '/historias/' + encodeURIComponent(hid))
           .then(() => { HH.toast('Historia borrada', { type: 'ok' }); after(['acd:' + id]); })
+          .catch(fail);
+      } });
+    },
+    // Fotos y videos del perfil (3/12/2026): mismo borrado que hace ella desde su panel, sin aviso.
+    prodFotoBorrar(el) {
+      const id = el.dataset.id; const fid = el.dataset.f; const quedan = Number(el.dataset.n) - 1;
+      const extra = (el.dataset.p ? ' Es la Principal: pasa a serlo la siguiente.' : '') + (quedan < 3 ? ` Le ${quedan === 1 ? 'queda 1 foto' : 'quedan ' + quedan + ' fotos'} (el mínimo es 3); si está publicado, sigue publicado.` : '');
+      HH.confirm({ title: 'Borrar foto', text: 'Se borra la foto del perfil y deja de verse en el sitio. No se puede deshacer. No le avisamos.' + extra, okLabel: 'Borrar', cls: 'danger', onOk: () => {
+        HH.api('DELETE', '/acompanantes/' + encodeURIComponent(id) + '/fotos/' + encodeURIComponent(fid))
+          .then(() => { HH.toast('Foto borrada', { type: 'ok' }); after(['acd:' + id, 'ac']); })
+          .catch(fail);
+      } });
+    },
+    prodVideoBorrar(el) {
+      const id = el.dataset.id; const vid = el.dataset.v;
+      HH.confirm({ title: 'Borrar video', text: 'Se borra el video del perfil y deja de verse en el sitio y en Shorts. No se puede deshacer. No le avisamos.' + (el.dataset.clip ? ' El clip de 5 s de su tarjeta sale de este video: pasa al primer video que le quede (o se queda sin clip).' : ''), okLabel: 'Borrar', cls: 'danger', onOk: () => {
+        HH.api('DELETE', '/acompanantes/' + encodeURIComponent(id) + '/videos/' + encodeURIComponent(vid))
+          .then(() => { HH.toast('Video borrado', { type: 'ok' }); after(['acd:' + id]); })
           .catch(fail);
       } });
     },
