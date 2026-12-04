@@ -1538,6 +1538,9 @@ export async function start(overrides = {}) {
   const server = app.listen(config.port, config.host);
   server.requestTimeout = 30000;
   server.headersTimeout = 20000;
+  // cloudflared reusa las conexiones con el app y las deja abiertas hasta 90 s sin uso. Con los 5 s por defecto de
+  // Node, el app cerraba una conexión justo cuando cloudflared mandaba el pedido siguiente (502 esporádicos).
+  server.keepAliveTimeout = 95000;
   await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
   const port = server.address().port;
   config.log(`SexyRose escuchando en ${config.host}:${port}`);
@@ -1561,5 +1564,12 @@ if (isMain) {
     instance.close().then(() => process.exit(0), () => process.exit(1));
   };
   process.on('SIGTERM', () => onSignal('SIGTERM'));
+  // Una promesa rechazada sin manejar no tira abajo el sitio: se registra (sin datos) y sigue.
+  process.on('unhandledRejection', (e) => console.log(new Date().toISOString(), 'error sin manejar (promesa):', (e && (e.code || e.message)) || e));
+  // Una excepción sin capturar deja el proceso en un estado dudoso: se registra, se cierra ordenado y Docker lo levanta.
+  process.on('uncaughtException', (e) => {
+    console.log(new Date().toISOString(), 'excepción sin capturar:', (e && (e.code || e.message)) || e);
+    onSignal('uncaughtException');
+  });
   process.on('SIGINT', () => onSignal('SIGINT'));
 }

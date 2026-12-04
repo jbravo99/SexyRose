@@ -1910,3 +1910,6 @@ Juan: "Mejor eliminemos la verificación, después a toda persona que se registr
 
 ## Favicon en todos los navegadores (04/12/2026, Juan: "cuando busco online en el navegador no se muestra el favicon")
 - Además de `/favicon.svg` (que Safari y algunos buscadores no usan), `app/public/favicon.ico` (16, 32 y 48 px) y `app/public/favicon-96x96.png`, generados desde el mismo SVG. Todas las páginas (mvp/build.py y app/public/*.html) llevan: `<link rel="icon" href="/favicon.ico" sizes="48x48">`, el SVG y el PNG de 96 px.
+
+## Efectos visuales (04/12/2026, diseño de otra sesión; Juan eligió cuáles)
+CSS en prod-sitio.js (después de `.pc2-dest`), sin cambiar tamaños ni posiciones: Stars con borde de neón rosa y dorado que gira y la estrella que brilla; Oro (`.tier-C`) con filo dorado fijo (sin brillo que cruce); la pastilla "Destacado" con un brillo corto; el anillo de las historias activas late. Sin pulso en los botones (Juan no lo eligió). Con `prefers-reduced-motion` no hay movimiento.

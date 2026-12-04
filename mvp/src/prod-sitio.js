@@ -351,7 +351,14 @@
     // El swipe (fit) es lo primero que se ve: carga con prioridad; el resto, diferida.
     const lazy = opts.eager || opts.fit ? ' fetchpriority="high"' : ' loading="lazy"';
     const bg = opts.fit ? `<img draggable="false" class="ph-bg" src="${HH.esc(mini || raw)}" alt="" aria-hidden="true"${lazy} decoding="async">` : '';
-    return `<div class="media ${cls}${opts.fit ? ' fit' : ''}${opts.noWm ? '' : ' wm'}" style="${opts.style || ''}">${bg}<img draggable="false" src="${HH.esc(src)}" alt="${HH.esc(HH.fotoAlt(profile, index))}"${lazy} decoding="async">${opts.children || ''}</div>`;
+    // Tarjetas (carga diferida): el navegador elige entre la miniatura (480 px de lado mayor) y la foto entera según el
+    // ancho real de la tarjeta (sizes="auto"). Los navegadores que no lo entienden siguen bajando la foto entera, como antes.
+    const dim = (profile.photosDim || [])[index] || [];
+    const lado = Math.max(dim[0] || 0, dim[1] || 0);
+    const anchoMini = lado > 480 ? Math.round(dim[0] * 480 / lado) : 0;
+    const set = !chica && !opts.eager && !opts.fit && mini && mini !== raw && anchoMini
+      ? ` srcset="${HH.esc(mini)} ${anchoMini}w, ${HH.esc(raw)} ${dim[0]}w" sizes="auto, 100vw"` : '';
+    return `<div class="media ${cls}${opts.fit ? ' fit' : ''}${opts.noWm ? '' : ' wm'}" style="${opts.style || ''}">${bg}<img draggable="false" src="${HH.esc(src)}"${set} alt="${HH.esc(HH.fotoAlt(profile, index))}"${lazy} decoding="async">${opts.children || ''}</div>`;
   };
 
   /* ---------- Videos (bunny.net): portada en las miniaturas, video solo en el visor ---------- */
@@ -436,7 +443,7 @@
         headline: x.titular || '', bio: x.bio || '', headlineEn: x.titularEn || '', bioEn: x.bioEn || '', languages: x.idiomas || [],
         heightCm: x.alturaCm || null, build: x.contextura || null, interests: x.intereses || [], activities: [], rateFrom: x.tarifaDesde == null ? null : x.tarifaDesde,
         whatsapp: (x.contacto || {}).whatsapp || '', telegram: (x.contacto || {}).telegram || '', links: x.links || [],
-        photos: (x.fotos || []).map((f) => f.url), photosMini: (x.fotos || []).map((f) => f.urlMini || f.url),
+        photos: (x.fotos || []).map((f) => f.url), photosMini: (x.fotos || []).map((f) => f.urlMini || f.url), photosDim: (x.fotos || []).map((f) => [Number(f.ancho) || 0, Number(f.alto) || 0]),
         previewUrl: x.preview && x.preview.url ? x.preview.url : '',
         videos: (x.videos || []).filter((v) => v && v.url).map((v) => ({ id: v.id, src: v.url, poster: v.poster || '', seconds: v.segundos == null ? null : Math.round(Number(v.segundos)), name: '', w: v.ancho, h: v.alto, createdAt: v.creado || null })),
         verified: 'verified', emailVerified: true, whatsappVerified: true, status: 'active', hidden: false, online: false,
@@ -3754,6 +3761,21 @@
 /* Destacado: A = etiqueta arriba del nombre; B = pastilla arriba a la izquierda, al lado del tilde de verificada */
 .pc2-dest{display:inline-flex;align-items:center;gap:4px;max-width:100%;margin-bottom:4px;padding:2px 9px 2px 7px;border-radius:99px;background:linear-gradient(135deg,var(--berry),#B4236A);color:#fff;font-size:clamp(9.5px,4cqi + 3px,11.5px);font-weight:800;letter-spacing:.04em;text-transform:uppercase;box-shadow:0 2px 10px rgba(0,0,0,.35);white-space:nowrap;overflow:hidden}
 .pc2-dest svg{width:11px;height:11px;flex:none}.pc2-dest>span{overflow:hidden;text-overflow:ellipsis}
+/* Efectos (04/12/2026, diseño de otra sesión aprobado por Juan: Star, Destacado, historias y filo de Oro; sin pulso en
+   botones ni brillo en Oro). Solo se suman: no cambian tamaños ni posiciones. Sin movimiento si el teléfono lo pide. */
+@property --fx-a{syntax:'<angle>';initial-value:0deg;inherits:false}
+@keyframes fx-giro{to{--fx-a:360deg}}
+@keyframes fx-brillo{0%{transform:translateX(-160%) skewX(-18deg)}60%,100%{transform:translateX(420%) skewX(-18deg)}}
+@keyframes fx-anillo{0%,100%{box-shadow:0 0 0 0 rgba(255,95,146,0)}50%{box-shadow:0 0 16px 3px rgba(255,95,146,.75)}}
+@keyframes fx-chispa{0%,100%{filter:drop-shadow(0 0 0 rgba(245,200,106,0))}50%{filter:drop-shadow(0 0 6px rgba(245,200,106,.95))}}
+.pub-stars-row .pc2{box-shadow:0 0 22px rgba(255,62,120,.35)}
+.pub-stars-row .pc2::after{content:"";position:absolute;inset:0;z-index:3;border-radius:inherit;padding:2px;pointer-events:none;background:conic-gradient(from var(--fx-a),#ff3e78,#f5c86a,#ffb3cd,#f5c86a,#ff3e78);animation:fx-giro 4s linear infinite;-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.pub-stars-row .pc2-starb{animation:fx-chispa 2.2s ease-in-out infinite}
+.tier-C .pc2{outline:1.5px solid rgba(245,200,106,.8);outline-offset:-1.5px}
+.pc2-dest{position:relative;overflow:hidden}
+.pc2-dest::after{content:"";position:absolute;top:0;bottom:0;left:0;width:40%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);animation:fx-brillo 3.4s ease-in-out infinite}
+.story-ring.live{animation:fx-anillo 2.2s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.pub-stars-row .pc2::after,.pub-stars-row .pc2-starb,.pc2-dest::after,.story-ring.live{animation:none}}
 /* Tipo de perfil: etiqueta "Virtual" arriba del nombre (junto al Destacado A si lo tiene) */
 .pc2-tags{display:flex;flex-wrap:wrap;justify-content:center;gap:4px;max-width:100%;margin-bottom:4px}.pc2-tags .pc2-dest{margin-bottom:0}
 .pc2-virt{display:inline-flex;align-items:center;max-width:100%;padding:2px 9px;border-radius:99px;background:rgba(8,6,12,.62);border:1px solid rgba(255,255,255,.55);color:#fff;font-size:clamp(9.5px,4cqi + 3px,11.5px);font-weight:800;letter-spacing:.02em;white-space:nowrap}

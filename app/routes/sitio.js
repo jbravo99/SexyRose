@@ -179,6 +179,11 @@ export function createSitioRouter(ctx) {
   }));
 
   r.get('/perfil/:slug', ah(async (req, res) => {
+    // Mismo tope que el buscador de ubicaciones: 300 por minuto por conexión (un visitante real no se acerca).
+    const key = 'pf:' + ipHash(req);
+    if (!rlEv.allowed(key, 300, 60 * 1000)) return res.status(429).json({ ok: false, error: 'Demasiados pedidos seguidos. Probá de nuevo en un minuto.' });
+    rlEv.hit(key);
+    if (!/^[a-z0-9-]{1,60}$/.test(req.params.slug)) return res.status(404).json({ ok: false, error: 'Perfil no encontrado.' });
     const e = await estadoSitio(pool, ctx.planes);
     const p = e.perfiles.find((x) => x.slug === req.params.slug);
     if (!p) return res.status(404).json({ ok: false, error: 'Perfil no encontrado.' });
