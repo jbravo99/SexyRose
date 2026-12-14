@@ -20,6 +20,12 @@
 // Home provisoria (lib/prelanzamiento.js, Admin → Ajustes): mientras está prendida, todo lo que mostraría perfiles o
 // lugares responde 302 a la portada (en su idioma) y la portada sale con su propio título y descripción.
 //
+// Modo prueba (14/12/2026, pedido de Juan; lib/modo-prueba.js): un navegador con la cookie firmada del modo prueba ve el
+// sitio con las cuentas de prueba como si fueran públicas, también con la home provisoria prendida: la cáscara sale con
+// <html data-modo-prueba> y su pedido de datos apunta a /api/sitio/estado-prueba (el estado con las cuentas de prueba). Todo
+// lo que sale así es noindex,nofollow (etiqueta y X-Robots-Tag, sin canonical ni hreflang) y Cache-Control: private,
+// no-store. Sin la cookie, el /perfil/<slug> de una cuenta de prueba responde igual que el de un perfil que no existe.
+//
 // Uso en server.js (después del admin y antes de "Páginas HTML"):
 //   import { createSpaSitioRouter } from './routes/spa-sitio.js';
 //   app.use(createSpaSitioRouter({ config, log, pool, planes }));
@@ -79,7 +85,7 @@ const originOf = (u) => { try { return u ? new URL(u).origin : ''; } catch { ret
 // Cáscara del sitio (y a su lado seo-datos.json): la misma dirección para este router y para Admin → SEO
 export const archivoSpaSitio = (config = {}, spaPath) => path.resolve(spaPath || config.sitioSpaPath || process.env.SITIO_SPA_PATH || DEFAULT_SPA);
 
-export function createSpaSitioRouter({ config = {}, log = () => {}, pool = null, planes = null, spaPath } = {}) {
+export function createSpaSitioRouter({ config = {}, log = () => {}, pool = null, planes = null, spaPath, modoPrueba = null } = {}) {
   const file = archivoSpaSitio(config, spaPath);
   const publicDir = config.publicDir || path.join(HERE, '..', 'public');
   const adminPath = config.adminPath || '';
@@ -137,7 +143,7 @@ export function createSpaSitioRouter({ config = {}, log = () => {}, pool = null,
   }
 
   // SEO en el servidor: con la base y app/sitio-spa/seo-datos.json (si falta alguno, la cáscara sale como siempre)
-  const seo = pool ? createSeoSitio({ datosPath: path.join(path.dirname(file), 'seo-datos.json'), siteUrl: config.siteUrl || '', estado: () => estadoSitio(pool, planes) }) : null;
+  const seo = pool ? createSeoSitio({ datosPath: path.join(path.dirname(file), 'seo-datos.json'), siteUrl: config.siteUrl || '', estado: (prueba) => estadoSitio(pool, planes, { prueba: !!prueba }) }) : null;
   // Cáscaras ya armadas por página (título y etiquetas propias), comprimidas; las últimas 300
   const porPagina = new Map();
   function paquetePagina(html) {
@@ -198,10 +204,15 @@ export function createSpaSitioRouter({ config = {}, log = () => {}, pool = null,
       else if (segs.length === 1 && (await esPaginaServidor(segs[0]))) ok = false;
       else ok = await esPais(segs[0]);
       if (!ok) return next();
+      // Con el modo prueba prendido (cookie firmada, lib/modo-prueba.js) el sitio funciona como si estuviera abierto
+      const mp = !!(modoPrueba && modoPrueba.activo(req));
       // Home provisoria (lib/prelanzamiento.js): lugares, perfiles, Cerca, Swipe, Shorts, Stars, favoritos, links y el
       // registro de interesados van a la portada en el mismo idioma (302, sin caché: al apagarla vuelven solos).
       // Con la base caída `pre` es solo el valor por defecto: no se redirige a nadie (sería adivinar) y más abajo sale el 503.
-      const { activo: pre, caida: sinBase, error: errorBase } = await prelanzamientoLeer(pool);
+      // Modo prueba (mp): el sitio funciona como si estuviera abierto, sin home provisoria. El ajuste se lee igual: así la base
+      // caída también se nota (503) con el modo prendido, tenga el sitio la cáscara nueva o la vieja.
+      const { activo: preAjuste, caida: sinBase, error: errorBase } = await prelanzamientoLeer(pool);
+      const pre = !mp && preAjuste;
       if (sinBase) log('seo: la base no responde (' + errorBase.message + ')');
       if (pre && !sinBase && ocultaEnPrelanzamiento(segs)) { res.set('Cache-Control', 'no-store'); return res.redirect(302, idioma === 'es' ? '/' : `/${idioma}/`); }
 
@@ -212,30 +223,39 @@ export function createSpaSitioRouter({ config = {}, log = () => {}, pool = null,
       }
       res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self), payment=(), usb=()');
       const privada = segs.length > 0 && PRIVATE.has(segs[0]);
-      if (privada) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      if (mp || privada) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       // Vista previa del perfil de la acompañante (/panel/vista-previa) y Mi perfil (/panel/mi-perfil): sin ninguna caché
-      // (los datos llegan aparte, de /api/cuenta/vista-previa, solo con su sesión)
-      const cacheHtml = segs[0] === 'panel' && (segs[1] === 'vista-previa' || segs[1] === 'mi-perfil') ? 'no-store' : 'no-cache';
+      // (los datos llegan aparte, de /api/cuenta/vista-previa, solo con su sesión). Modo prueba: nunca en una caché compartida.
+      const cacheHtml = mp ? 'private, no-store' : segs[0] === 'panel' && (segs[1] === 'vista-previa' || segs[1] === 'mi-perfil') ? 'no-store' : 'no-cache';
+      // Cáscara del modo prueba: lo marca (<html data-modo-prueba>, que prod-modo-prueba.js lee para mostrar la barra) y pide
+      // el estado con las cuentas de prueba en vez del público
+      const marcarPrueba = (t) => t.replace(/<html\b/i, '<html data-modo-prueba').replace('href="/api/sitio/estado"', 'href="/api/sitio/estado-prueba"');
       if (spa.pq) {
         // Cáscara chica, siempre revalidada (no-cache + ETag → 304), comprimida; con el <head> de esa página
         const headers = { 'Content-Security-Policy': cspSitio(null, mediaOrigin, mapaOrig), 'Cache-Control': cacheHtml, 'Content-Type': 'text/html; charset=utf-8' };
         // m = null: sin etiquetas propias. Es el SEO sin configurar (seo.meta devuelve null: cáscara tal cual, 200) o la base
-        // caída (la lectura de ajustes de arriba o seo.meta fallaron: 503 más abajo, salvo en las secciones privadas)
+        // caída (la lectura de ajustes de arriba o seo.meta fallaron: 503 más abajo, salvo en las secciones privadas).
+        // Modo prueba: seo.meta mira el estado con las cuentas de prueba; si la base falla, también es una caída.
         let m = null; let caida = sinBase;
-        if (seo && !sinBase) { try { m = await seo.meta(p); } catch (e) { caida = true; log('seo: ' + e.message); } }
+        if (seo && !sinBase) { try { m = await seo.meta(p, { prueba: mp }); } catch (e) { caida = true; log('seo: ' + e.message); } }
         // Home provisoria: <html data-prelanzamiento> desde la cáscara, así la ventana de +18 no aparece ni antes de que
         // llegue /api/sitio/estado (agegate.js y gateTemprano en prod-sitio.js lo miran)
-        const marcar = (t) => (pre ? t.replace(/<html\b/i, '<html data-prelanzamiento') : t);
+        const marcar = (t) => { if (pre) t = t.replace(/<html\b/i, '<html data-prelanzamiento'); return mp ? marcarPrueba(t) : t; };
         if (!m) {
-          const cascara = pre ? paquetePagina(marcar((otroIdioma ? spa.pqI18n : spa.pq).buf.toString('utf8'))) : (otroIdioma ? spa.pqI18n : spa.pq);
-          if (caida && !privada) return enviar(req, res, cascara, { ...headers, 'Cache-Control': 'no-store', 'Retry-After': String(REINTENTAR_SEG) }, 503);
+          const cascara = pre || mp ? paquetePagina(marcar((otroIdioma ? spa.pqI18n : spa.pq).buf.toString('utf8'))) : (otroIdioma ? spa.pqI18n : spa.pq);
+          // Base caída: 503 sin caché (con el modo prueba, además private: nunca en una caché compartida)
+          if (caida && !privada) return enviar(req, res, cascara, { ...headers, 'Cache-Control': mp ? 'private, no-store' : 'no-store', 'Retry-After': String(REINTENTAR_SEG) }, 503);
           return enviar(req, res, cascara, headers);
         }
         // Portada provisoria: título y descripción propios, indexable
         if (pre && !segs.length && m.status === 200) m = { ...m, ...(SEO_PRELANZAMIENTO[m.lang] || SEO_PRELANZAMIENTO.es), robots: 'index,follow' };
         // Dirección vieja de lugar + actividad: 301 a la página del lugar (las actividades ya no se muestran)
-        if (m.status === 301 && m.location) { const q = req.originalUrl.indexOf('?'); return res.redirect(301, m.location + (q >= 0 ? req.originalUrl.slice(q) : '')); }
-        if (m.status === 404) headers['X-Robots-Tag'] = 'noindex';
+        if (m.status === 301 && m.location) {
+          const q = req.originalUrl.indexOf('?');
+          if (mp) res.set('Cache-Control', 'private, no-store');
+          return res.redirect(301, m.location + (q >= 0 ? req.originalUrl.slice(q) : ''));
+        }
+        if (m.status === 404 && !mp) headers['X-Robots-Tag'] = 'noindex';
         return enviar(req, res, paquetePagina(marcar(seo.aplicar((otroIdioma ? spa.pqI18n : spa.pq).buf.toString('utf8'), m))), headers, m.status);
       }
       const nonce = crypto.randomBytes(16).toString('base64');
@@ -244,9 +264,10 @@ export function createSpaSitioRouter({ config = {}, log = () => {}, pool = null,
       res.type('html');
       let out = html.replace(/<script\b/gi, `<script nonce="${nonce}"`);
       if (pre) out = out.replace(/<html\b/i, '<html data-prelanzamiento');
+      if (mp) out = marcarPrueba(out);
       // Base caída: 503 con la misma cáscara (sin etiquetas propias: esta cáscara vieja nunca las tuvo)
       const status = sinBase && !privada ? 503 : 200;
-      if (status === 503) { res.setHeader('Cache-Control', 'no-store'); res.setHeader('Retry-After', String(REINTENTAR_SEG)); }
+      if (status === 503) { res.setHeader('Cache-Control', mp ? 'private, no-store' : 'no-store'); res.setHeader('Retry-After', String(REINTENTAR_SEG)); }
       if (req.method === 'HEAD') { res.setHeader('Content-Length', Buffer.byteLength(out)); return res.status(status).end(); }
       return res.status(status).send(out);
     } catch (e) { return next(e); }

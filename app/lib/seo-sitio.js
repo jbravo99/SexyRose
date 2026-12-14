@@ -8,6 +8,9 @@
 // app/scripts/build-sitio.py desde mvp/src/seo.js y urls.js (así no hay dos copias de los textos). Lo que Juan edita en
 // Admin → SEO (ajuste `seo`, que llega en estado.ajustes.seo) pisa esas plantillas campo por campo (lib/seo-ajustes.js).
 // Si cambian las reglas de urls.js/seo.js (slugs, qué es indexable), cambiarlas también acá.
+// Modo prueba (14/12/2026, pedido de Juan; lib/modo-prueba.js): para un navegador con la cookie del modo prueba, meta() usa
+// el estado con las cuentas de prueba (estado(true)) y devuelve siempre noindex,nofollow, sin canonical, hreflang ni datos
+// estructurados. El mapa del sitio y todo lo demás salen siempre del estado público: una cuenta de prueba nunca aparece.
 import fs from 'node:fs/promises';
 import { seoTexto, seoMinProfiles } from './seo-ajustes.js';
 
@@ -151,6 +154,7 @@ function modelo(estado, datos) {
   return { t, locs, countries, pathOf, perfiles, bySlug, locSeoName, placeProfiles, indexable, placeKey, urlOf, parse, placeOf };
 }
 
+// estado(prueba): el estado del sitio (routes/sitio.js estadoSitio); prueba = true → el del modo prueba, con las cuentas de prueba
 export function createSeoSitio({ datosPath, siteUrl = '', estado }) {
   const datos = { v: null, mtimeMs: -1 };
   async function leerDatos() {
@@ -159,27 +163,35 @@ export function createSeoSitio({ datosPath, siteUrl = '', estado }) {
     try { datos.v = JSON.parse(await fs.readFile(datosPath, 'utf8')); datos.mtimeMs = st.mtimeMs; } catch { datos.v = null; }
     return datos.v;
   }
-  let cacheM = { estado: null, datos: null, m: null };
+  // Un modelo por cada estado: el público y el del modo prueba (nunca se pisan entre sí)
+  const cachesM = { publico: { estado: null, datos: null, m: null }, prueba: { estado: null, datos: null, m: null } };
   // null = el SEO del servidor no está configurado (falta seo-datos.json: desarrollo, pruebas o un build viejo); no es una
   // caída y no toca la base. Si la base no entrega el estado, esto RECHAZA (nunca devuelve null): así quien responde
   // páginas (routes/spa-sitio.js) y el mapa (/sitemap.xml) distinguen "sin SEO" de "base caída" y mandan 503 + Retry-After
-  // en vez de la cáscara sin etiquetas o un mapa parcial.
-  async function actual() {
+  // en vez de la cáscara sin etiquetas o un mapa parcial. Vale igual para el estado público y para el de prueba.
+  async function actual(prueba = false) {
     const d = await leerDatos();
     if (!d) return null;
-    const e = await estado();
+    const e = await estado(prueba);
     if (!e) throw new Error('el estado del sitio no está disponible');
-    if (cacheM.estado !== e || cacheM.datos !== d) cacheM = { estado: e, datos: d, m: modelo(e, d), d: { ...d, seo: (e.ajustes || {}).seo || null } };
-    return { m: cacheM.m, d: cacheM.d };
+    const c = prueba ? cachesM.prueba : cachesM.publico;
+    if (c.estado !== e || c.datos !== d) Object.assign(c, { estado: e, datos: d, m: modelo(e, d), d: { ...d, seo: (e.ajustes || {}).seo || null } });
+    return { m: c.m, d: c.d };
   }
   const site = (d) => String(siteUrl || d.defaults.siteUrl || '').replace(/\/$/, '');
   // Texto de una plantilla: lo editado en Admin → SEO gana; si no, el de seo-datos.json
   const get = (d, path, lang) => seoTexto(d.defaults, d.seo, path, lang);
 
   // Metadatos de una dirección. null = SEO sin configurar (falta seo-datos.json): se sirve la cáscara tal cual.
-  // Si la base falla, rechaza con el error (ver actual()).
-  async function meta(pathname) {
-    const a = await actual(); if (!a) return null;
+  // Si la base falla, rechaza con el error (ver actual()), también con el modo prueba.
+  // prueba: navegador con el modo prueba prendido → ver más abajo (siempre noindex, nunca canonical ni hreflang).
+  async function meta(pathname, { prueba = false } = {}) {
+    const r = await metaDe(pathname, prueba);
+    if (r && prueba && r.status !== 301) Object.assign(r, { robots: 'noindex,nofollow', canonical: null, alternates: null, ld: [] });
+    return r;
+  }
+  async function metaDe(pathname, prueba) {
+    const a = await actual(prueba); if (!a) return null;
     const { m: M, d } = a;
     const { key, lang, redirect } = M.parse(pathname);
     // Dirección vieja (de actividad o slug anterior del lugar) → 301 a la página del lugar (en el mismo idioma)

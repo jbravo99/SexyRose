@@ -481,8 +481,17 @@
   // La primera carga usa la caché normal del navegador: así aprovecha el <link rel="preload"> de la cáscara, que pide
   // el estado en paralelo con el JS. Las siguientes (después de un cambio) revalidan con el servidor (ETag → 304).
   let estadoCargas = 0;
+  // Modo prueba (14/12/2026, pedido de Juan): con la cookie del modo prueba el servidor marca <html data-modo-prueba> y el estado
+  // con las cuentas de prueba está en otra dirección (/sitio/estado-prueba, nunca en caché). Si la cookie venció (404), sigue
+  // con el estado público (prod-modo-prueba.js muestra la barra con "Salir").
   async function loadEstado() {
-    try { S.estado = await api('GET', '/sitio/estado', undefined, estadoCargas++ ? 'no-cache' : 'default'); S.estadoErr = null; } catch (e) { S.estadoErr = e.message; }
+    const prueba = document.documentElement.hasAttribute('data-modo-prueba');
+    const cacheModo = estadoCargas++ ? 'no-cache' : 'default';
+    try {
+      try { S.estado = await api('GET', prueba ? '/sitio/estado-prueba' : '/sitio/estado', undefined, cacheModo); }
+      catch (e) { if (!prueba || e.status !== 404) throw e; S.estado = await api('GET', '/sitio/estado', undefined, 'no-cache'); }
+      S.estadoErr = null;
+    } catch (e) { S.estadoErr = e.message; }
     const prevSession = HH.session;
     HH.db = buildDb(S.estado || {});
     HH.session = prevSession; addSelfToDb();
@@ -677,7 +686,8 @@
     HH.ageGateShow();
   }
   const OWN_TITLES = { panel: 'Mi panel', login: 'Ingresar', registro: 'Publicá tu perfil', cuenta: 'Mi cuenta', favoritos: 'Tu espacio', shorts: 'Shorts', compra: 'Tu compra', cliente: 'Tu cuenta' };
-  function setRobots(v) { let m = document.querySelector('meta[name="robots"]'); if (!m) { m = document.createElement('meta'); m.name = 'robots'; document.head.appendChild(m); } m.content = v; }
+  // Modo prueba (14/12/2026, pedido de Juan): siempre noindex,nofollow (también en Shorts, que en el sitio público es noindex,follow)
+  function setRobots(v) { let m = document.querySelector('meta[name="robots"]'); if (!m) { m = document.createElement('meta'); m.name = 'robots'; document.head.appendChild(m); } m.content = document.documentElement.hasAttribute('data-modo-prueba') ? 'noindex,nofollow' : v; }
   const rerender = () => { if (OWN(HH.currentHash()) && !document.getElementById('modalRoot').classList.contains('open')) HH.refresh(); };
 
   function ownView(parts) {

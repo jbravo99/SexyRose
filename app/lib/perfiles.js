@@ -245,6 +245,17 @@ export function faltantesItems({ datos = {}, fotosN = 0, emailVerificado = false
 }
 export const faltantesDe = (x) => faltantesItems(x).map((i) => i.texto);
 
+// Condición SQL de los perfiles que se ven en el sitio (listados, buscadores, mapa del sitio y contadores públicos):
+// publicado, sin ocultar por ella, con la cuenta activa y que no sea una cuenta de prueba (Admin → ficha → "Acompañante
+// de prueba": para el público no existe, ni listada ni por link directo). p = perfiles, c = cuentas. Un solo lugar: todo
+// lo que cuenta o lista perfiles para el público (routes/sitio.js, lib/planes.js, lib/metricas.js, Admin → Ajustes) usa
+// esta condición.
+export const PERFIL_PUBLICO_SQL = "p.estado = 'publicado' AND NOT p.oculto AND NOT p.prueba AND c.estado = 'activa'";
+// Lo mismo para un navegador con el modo prueba prendido (lib/modo-prueba.js): las cuentas de prueba cuentan como públicas.
+export const PERFIL_VISIBLE_PRUEBA_SQL = "p.estado = 'publicado' AND NOT p.oculto AND c.estado = 'activa'";
+// Condición que corresponde a quien pide: con o sin modo prueba
+export const perfilVisibleSql = (modoPrueba) => (modoPrueba ? PERFIL_VISIBLE_PRUEBA_SQL : PERFIL_PUBLICO_SQL);
+
 // Forma pública (lo que ve cualquiera en el sitio). ubic: Map(id → {nombre}).
 export function perfilPublico({ cuentaId, slug, datos = {}, fotos = [], videos = [], preview = null, plan = 'E', destacado = false, actualizado, publicadoEn }, ubic) {
   const nombre = (id) => (id && ubic.get(id) ? ubic.get(id).nombre : '');

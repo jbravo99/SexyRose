@@ -18,6 +18,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { pesos } from './contenido.js';
+import { perfilVisibleSql } from './perfiles.js';
 import { analizar, portada, transcodificar, VideoInvalido, MAX_SEGUNDOS_HISTORIA } from './videos.js';
 
 export const MAX_PEDIDO = 500;
@@ -157,14 +158,16 @@ export function createSolicitudes({ pool, storage, contenido, videos = null, log
   }
 
   // ---------- Cambios ----------
-  async function crear(clienteId, { slug, texto: t }) {
+  // prueba: pedido de un navegador con el modo prueba prendido (lib/modo-prueba.js, 14/12/2026, pedido de Juan): una cuenta de
+  // prueba cuenta como cualquier perfil publicado; sin él, no existe (404 como un perfil que no existe).
+  async function crear(clienteId, { slug, texto: t, prueba = false }) {
     const txt = texto(t);
     if (largo(txt) < 3) throw he(400, 'Contale a la acompañante qué querés pedir.');
     if (largo(txt) > MAX_PEDIDO) throw he(400, `El pedido puede tener hasta ${MAX_PEDIDO} caracteres.`);
     if (typeof slug !== 'string' || !/^[a-z0-9-]{1,80}$/.test(slug)) throw he(404, 'Perfil no encontrado.');
     const { rows: [p] } = await pool.query(
       `SELECT p.cuenta_id FROM perfiles p JOIN cuentas c ON c.id = p.cuenta_id
-        WHERE p.slug = $1 AND p.estado = 'publicado' AND NOT p.oculto AND c.estado = 'activa'`, [slug]);
+        WHERE p.slug = $1 AND ${perfilVisibleSql(prueba)}`, [slug]);
     if (!p) throw he(404, 'Perfil no encontrado.');
     if (!(await contenido.tomaPedidos(p.cuenta_id))) throw he(409, 'Esta acompañante no toma pedidos personalizados.');
     // Un solo pedido sin responder por acompañante

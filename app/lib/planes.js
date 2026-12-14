@@ -16,6 +16,7 @@
 //   planes.setInvalidarSitio(fn) → se llama después de cada cambio que mueve un plan efectivo o un Destacado.
 import crypto from 'node:crypto';
 import { createCreditos, aCentavos, fmtCreditos, montoJson, textoAHtml } from './creditos.js';
+import { PERFIL_PUBLICO_SQL } from './perfiles.js';
 
 export { textoAHtml };
 export const PLAN_CODIGOS = ['E', 'D', 'C', 'S'];
@@ -640,7 +641,7 @@ export function createPlanes({ pool, sendMail = null, log = () => {}, siteUrl = 
   async function cupoDestacado(plan, provincia, db = pool) {
     const { rows } = await db.query(
       `SELECT p.cuenta_id FROM perfiles p JOIN cuentas c ON c.id = p.cuenta_id
-       WHERE p.estado = 'publicado' AND NOT p.oculto AND c.estado = 'activa'
+       WHERE ${PERFIL_PUBLICO_SQL}
          AND lower(btrim(p.datos->>'provincia')) = lower(btrim($1))`, [provincia]);
     const efect = await planesEfectivos(rows.map((r) => r.cuenta_id), db);
     const activos = [...efect.values()].filter((p) => p === plan).length;

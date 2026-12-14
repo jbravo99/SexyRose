@@ -65,6 +65,7 @@ import { createCuentaSolicitudesRouter } from './routes/cuenta-solicitudes.js';
 import { crearIpCliente, crearCfAccess } from './lib/seguridad.js';
 // Home provisoria (pre-lanzamiento): Admin → Ajustes
 import { configurarPrelanzamiento, prelanzamientoEn, prelanzamientoLeer } from './lib/prelanzamiento.js';
+import { createModoPrueba } from './lib/modo-prueba.js';
 export { escapeHtml };
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -495,6 +496,9 @@ export function createApp(config) {
   const CSP_SITE_X = conMedia(CSP_SITE, MEDIA);
   const CSP_DEMO_X = conMedia(CSP_DEMO, MEDIA);
   const auth = createAuth({ pool, config });
+  // Modo prueba (14/12/2026, pedido de Juan; lib/modo-prueba.js): cookie firmada que pone el admin para ver y probar el sitio con las
+  // cuentas de prueba. Se firma con la contraseña del admin (+ SECRETS_KEY si está); sin admin habilitado no hay modo prueba.
+  const modoPrueba = createModoPrueba({ secreto: adminEnabled ? `${config.adminPassword}\n${config.secretsKey || ''}` : '', secure: auth.cookieSecure });
   // Planes y cobros (lib/planes.js): UNA instancia por app, compartida por cuenta, sitio y admin.
   // Los emails de planes y del admin salen con el mismo formato que los de la cuenta (emailBasico).
   const sendMailBase = config.sendMail || enviarMail;
@@ -531,7 +535,7 @@ export function createApp(config) {
   const avisos = createAvisosCuenta({ pool, sendMail: sendMailBase, log });
   // Plazo de 7 días para mandar la verificación después de publicar sin ella (lib/plazo-verificacion.js, 19/11/2026)
   const plazoVerificacion = createPlazoVerificacion({ pool, avisosCuenta: avisos, invalidar: () => invalidarSitio(), log });
-  const ctx = { pool, config, log, rl, ipHash, auth, notify, state, validateDenuncia, planes, creditos, privado, videos, historias, destacadas, dormirAuth: config.dormirAuth, telegram, asistenteApp, avisos, plazoVerificacion };
+  const ctx = { pool, config, log, rl, ipHash, auth, notify, state, validateDenuncia, planes, creditos, privado, videos, historias, destacadas, dormirAuth: config.dormirAuth, telegram, asistenteApp, avisos, plazoVerificacion, modoPrueba };
   // Ubicaciones oficiales (Georef): importa en segundo plano al arrancar si nunca se importó y revisa una vez por
   // semana (lib/georef.js). En los tests no usa la red salvo que inyecten georefFetch.
   const georef = createGeoref({
@@ -708,13 +712,14 @@ export function createApp(config) {
     requireCuenta: typeof config.requireCuenta === 'function' ? config.requireCuenta : auth.requireCuenta,
   }));
   app.use('/api/cuenta', createCuentaRouter(ctx));
-  app.use('/api/cliente', createClienteRouter({ pool, rl, ipHash, auth, authCli, solicitudes, contenido, state, log, dormirAuth: config.dormirAuth }));
-  // Home provisoria: los packs de un perfil tampoco se muestran (el perfil no existe para el sitio)
+  app.use('/api/cliente', createClienteRouter({ pool, rl, ipHash, auth, authCli, solicitudes, contenido, state, log, dormirAuth: config.dormirAuth, modoPrueba }));
+  // Home provisoria: los packs de un perfil tampoco se muestran (el perfil no existe para el sitio). Con el modo prueba prendido
+  // (cookie firmada) el sitio funciona como si estuviera abierto.
   app.get('/api/sitio/contenido/perfil/:slug', ah(async (req, res, next) => {
-    if (state.dbReady && await prelanzamientoEn(pool)) return res.status(404).set('Cache-Control', 'no-store').json({ ok: false, error: 'Perfil no encontrado.' });
+    if (state.dbReady && !modoPrueba.activo(req) && await prelanzamientoEn(pool)) return res.status(404).set('Cache-Control', 'no-store').json({ ok: false, error: 'Perfil no encontrado.' });
     next();
   }));
-  app.use('/api/sitio', createContenidoSitioRouter({ contenido, authCli, rl, ipHash, state, log }));
+  app.use('/api/sitio', createContenidoSitioRouter({ contenido, authCli, rl, ipHash, state, log, modoPrueba }));
   // Contadores de tráfico (POST /api/sitio/evento) con su propio límite en memoria: sus claves (una por perfil y conexión)
   // crecen con las visitas y no deben desplazar a las de ingreso y registro del limitador general.
   app.use('/api/sitio', createSitioRouter({ ...ctx, rlEventos: createRateLimiter() }));
@@ -1172,7 +1177,7 @@ ${partes.join('\n') || '<p class="muted">No hay textos modificados en esta pági
   // Selfie y documento: se recomprimen al decidir y se borran a los 3 meses de la decisión.
   const retencionVerif = createRetencionVerif({ pool, storage, log });
   ctx.retencionVerif = retencionVerif;
-  const fase1Admin = createAdminFase1Router({ pool, planes, privado, apiPost, adminUser: config.adminUser || 'admin', log, retencionVerif, historias, georef, avisos });
+  const fase1Admin = createAdminFase1Router({ pool, planes, privado, apiPost, adminUser: config.adminUser || 'admin', log, retencionVerif, historias, georef, avisos, modoPrueba });
   admin.use('/api', fase1Admin.router);
   // Planes v2: créditos, pedidos de créditos, vencimientos, pausadas por saldo y Destacados.
   const creditosAdmin = createAdminCreditosRouter({ pool, planes, privado, apiPost, adminUser: config.adminUser || 'admin', log });
@@ -1356,7 +1361,7 @@ ${partes.join('\n') || '<p class="muted">No hay textos modificados en esta pági
   // /admin y /admin/* no tienen nada especial: caen en la 404 pública como cualquier otra ruta.
 
   // --- Sitio público real (SPA del MVP, HH_PROD='sitio'). Sin build, sigue la portada vieja. ---
-  spaSitio = createSpaSitioRouter({ config, log, pool, planes });
+  spaSitio = createSpaSitioRouter({ config, log, pool, planes, modoPrueba });
   app.use(spaSitio);
   // --- Demostración (/demo/): el mismo SPA en modo demo con perfiles ficticios (scripts/build-demo.py). Sin build nuevo, la vieja. ---
   app.use(createDemoSitioRouter({ config, log }));

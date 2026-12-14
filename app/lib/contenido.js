@@ -24,6 +24,7 @@ import crypto from 'node:crypto';
 import { COMISION_DEFAULT, comisionPlataforma } from './creditos.js';
 import { cuentaCompleta, firmaValida, MpError } from './mercadopago.js';
 import { limitesDe } from './planes-ref.js';
+import { perfilVisibleSql } from './perfiles.js';
 
 export const MIN_PRECIO = 100;            // pesos
 export const MAX_PRECIO = 10000000;       // pesos
@@ -314,7 +315,9 @@ export function createContenido({ pool, mp, cuentas = [], siteUrl = '', log = ()
   }
 
   // ---------- Público ----------
-  const PERFIL_VISIBLE = `p.estado = 'publicado' AND NOT p.oculto AND c.estado = 'activa'`;
+  // Perfiles que se pueden ver y comprar: los públicos (lib/perfiles.js PERFIL_PUBLICO_SQL). Una cuenta de prueba (Admin →
+  // Acompañantes → su ficha) es para el público como un perfil que no existe: solo cuenta con `prueba` = true, que pasa el
+  // pedido de un navegador con el modo prueba prendido (lib/modo-prueba.js, 14/12/2026, pedido de Juan).
   async function vendedoraLista(cuentaId, activa) {
     if (!cuentaCompleta(activa)) return false;
     return !!(await tokenDe(cuentaId, activa.id));
@@ -329,10 +332,10 @@ export function createContenido({ pool, mp, cuentas = [], siteUrl = '', log = ()
     if (!PLANES_PEDIDOS.includes(await planDe(cuentaId))) return false;
     return puedeCobrar(cuentaId);
   }
-  async function itemsPublicos(slug) {
+  async function itemsPublicos(slug, { prueba = false } = {}) {
     const activa = await cuentaActiva();
     if (!cuentaCompleta(activa)) return { disponible: false, items: [], pedidos: false };
-    const { rows: [p] } = await pool.query(`SELECT p.cuenta_id FROM perfiles p JOIN cuentas c ON c.id = p.cuenta_id WHERE p.slug = $1 AND ${PERFIL_VISIBLE}`, [slug]);
+    const { rows: [p] } = await pool.query(`SELECT p.cuenta_id FROM perfiles p JOIN cuentas c ON c.id = p.cuenta_id WHERE p.slug = $1 AND ${perfilVisibleSql(prueba)}`, [slug]);
     if (!p) throw he(404, 'Perfil no encontrado.');
     if (!(await vendedoraLista(p.cuenta_id, activa))) return { disponible: true, items: [], pedidos: false };
     const lim = await limitePacks(p.cuenta_id);
@@ -344,14 +347,14 @@ export function createContenido({ pool, mp, cuentas = [], siteUrl = '', log = ()
 
   // Lo único que ve Mercado Pago (y el resumen de la tarjeta del comprador): un texto neutro con el número de orden.
   const tituloNeutro = (ventaId) => 'Contenido digital #' + String(ventaId).replace(/-/g, '').slice(0, 8).toUpperCase();
-  async function comprar(itemId, { ipHash = null, clienteId = null } = {}) {
+  async function comprar(itemId, { ipHash = null, clienteId = null, prueba = false } = {}) {
     if (!clienteId) throw he(401, 'Tenés que iniciar sesión.');
     const activa = await cuentaActiva();
     if (!cuentaCompleta(activa)) throw he(409, 'La venta de contenido todavía no está disponible.');
     const { rows: [it] } = await pool.query(
       `SELECT i.*, p.slug, p.datos->>'displayName' AS nombre FROM contenido_items i
          JOIN perfiles p ON p.cuenta_id = i.cuenta_id JOIN cuentas c ON c.id = i.cuenta_id
-        WHERE i.id = $1 AND i.borrado IS NULL AND ${PERFIL_VISIBLE}`, [itemId]);
+        WHERE i.id = $1 AND i.borrado IS NULL AND ${perfilVisibleSql(prueba)}`, [itemId]);
     if (!it) throw he(404, 'Este contenido ya no está a la venta.');
     // Si bajó de plan, solo los primeros packs que entran siguen a la venta.
     const lim = await limitePacks(it.cuenta_id);
@@ -375,8 +378,10 @@ export function createContenido({ pool, mp, cuentas = [], siteUrl = '', log = ()
     const pct = await comisionPct();
     const comi = Math.round(Number(montoCentavos) * pct / 100);
     const { rows: [v] } = await pool.query(
-      `INSERT INTO ventas_contenido (token, item_id, cuenta_id, app_id, titulo, monto_centavos, comision_pct, comision_centavos, ip_hash, cliente_id, tipo, solicitud_item_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+      // prueba: si la acompañante es de prueba (Admin → Acompañantes → su ficha) la venta nace marcada y así queda aunque
+      // después se saque la marca: Admin → Ventas de contenido la muestra aparte y no la suma a los totales ni a Métricas.
+      `INSERT INTO ventas_contenido (token, item_id, cuenta_id, app_id, titulo, monto_centavos, comision_pct, comision_centavos, ip_hash, cliente_id, tipo, solicitud_item_id, prueba)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, COALESCE((SELECT prueba FROM perfiles WHERE cuenta_id = $3::uuid), false)) RETURNING *`,
       [tk, itemId, cuentaId, activa.id, titulo, montoCentavos, pct, comi, ipHash, clienteId, tipo, solicitudItemId]);
     const back = vuelta(v);
     const pref = {
@@ -580,9 +585,10 @@ export function createContenido({ pool, mp, cuentas = [], siteUrl = '', log = ()
         WHERE ($1::text IS NULL AND v.estado <> 'pendiente') OR v.estado = $1 ORDER BY v.creado DESC LIMIT $2`, [est, Math.min(1000, Math.max(1, limite))]);
     const { rows: [t] } = await pool.query(
       `SELECT count(*)::int AS ventas, COALESCE(sum(monto_centavos), 0)::bigint AS monto, COALESCE(sum(comision_centavos), 0)::bigint AS comision
-         FROM ventas_contenido WHERE estado = 'aprobada'`);
+         FROM ventas_contenido WHERE estado = 'aprobada' AND NOT prueba`);
     return {
-      items: rows.map((x) => ({ ...ventaJson(x), cuenta: (porId(x.app_id) || { nombre: x.app_id }).nombre, acompanante: { id: x.cuenta_id, nombre: x.nombre || '', slug: x.slug || null } })),
+      // prueba: venta de una acompañante de prueba (queda afuera de los totales)
+      items: rows.map((x) => ({ ...ventaJson(x), prueba: !!x.prueba, cuenta: (porId(x.app_id) || { nombre: x.app_id }).nombre, acompanante: { id: x.cuenta_id, nombre: x.nombre || '', slug: x.slug || null } })),
       totales: { ventas: t.ventas, monto: pesos(t.monto), comision: pesos(t.comision) },
     };
   }

@@ -12,7 +12,7 @@ import {
   CONTACTO_DEFAULT, COTIZACION_DEFAULT, COMISION_DEFAULT, MENSAJES_DEFAULT, montoJson,
 } from '../lib/creditos.js';
 import { CLAVE_PRELANZAMIENTO, prelanzamientoActivo, prelanzamientoEn, validarPrelanzamiento } from '../lib/prelanzamiento.js';
-import { normalizarWhatsapp } from '../lib/perfiles.js';
+import { normalizarWhatsapp, PERFIL_PUBLICO_SQL } from '../lib/perfiles.js';
 import { emailBasico, plantillas, sendMail, urlSitio } from '../lib/mail.js';
 import { sha256, tokenAleatorio } from '../lib/auth.js';
 // Mismo formato de email que el registro (routes/cuenta.js)
@@ -40,7 +40,7 @@ const bool = (v, def) => (typeof v === 'boolean' ? v : def);
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; this.expose = true; } }
 const he = (s, m) => new HttpError(s, m);
 
-export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUser = 'admin', log = () => {}, retencionVerif = null, historias = null, georef = null, avisos = null }) {
+export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUser = 'admin', log = () => {}, retencionVerif = null, historias = null, georef = null, avisos = null, modoPrueba = null }) {
   const av = avisos || createAvisosCuenta({ pool, log });
   const r = express.Router();
   r.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
@@ -63,7 +63,7 @@ export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUs
         OR c.nombre_completo ILIKE $${i} OR EXISTS (SELECT 1 FROM verificaciones v WHERE v.cuenta_id = c.id AND v.nombre_completo ILIKE $${i}))`);
     }
     const { rows } = await pool.query(
-      `SELECT c.id, c.email, c.email_verificado, c.estado AS cuenta_estado, c.creado, p.slug, p.datos, p.estado, p.verificacion, p.oculto,
+      `SELECT c.id, c.email, c.email_verificado, c.estado AS cuenta_estado, c.creado, p.slug, p.datos, p.estado, p.verificacion, p.oculto, p.prueba,
               c.nombre_completo, (SELECT v.nombre_completo FROM verificaciones v WHERE v.cuenta_id = c.id ORDER BY v.creado DESC LIMIT 1) AS nombre_enviado,
               (SELECT count(*)::int FROM fotos f WHERE f.cuenta_id = c.id) AS n_fotos,
               (SELECT f.url_mini FROM fotos f WHERE f.cuenta_id = c.id ORDER BY f.orden, f.creado LIMIT 1) AS foto_mini
@@ -75,7 +75,7 @@ export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUs
       items: rows.map((x) => ({
         cuentaId: x.id, email: x.email, emailVerificado: Boolean(x.email_verificado), cuentaEstado: x.cuenta_estado,
         slug: x.slug, displayName: (x.datos && x.datos.displayName) || '', ciudad: (x.datos && x.datos.ciudad) || '',
-        provincia: (x.datos && x.datos.provincia) || '', estado: x.estado, verificacion: x.verificacion, oculto: x.oculto,
+        provincia: (x.datos && x.datos.provincia) || '', estado: x.estado, verificacion: x.verificacion, oculto: x.oculto, prueba: x.prueba,
         // Para los mensajes del admin (26/11/2026): WhatsApp y Telegram de su perfil
         whatsapp: (x.datos && x.datos.whatsapp) || null, telegram: (x.datos && x.datos.telegram) || null,
         plan: efect.get(x.id) || 'E', creado: x.creado, fotos: x.n_fotos, fotoPrincipal: x.foto_mini || null,
@@ -90,7 +90,7 @@ export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUs
     const id = uuid(req);
     const { rows } = await pool.query(
       `SELECT c.id, c.email, c.email_verificado, c.estado AS cuenta_estado, c.creado, c.ultimo_login, c.acepto_terminos, c.mayor_edad_declarada, c.nombre_completo,
-              p.slug, p.datos, p.estado, p.motivo_rechazo, p.verificacion, p.oculto, p.creado AS p_creado, p.actualizado, p.publicado_en, p.pausado_por, p.verificacion_limite
+              p.slug, p.datos, p.estado, p.motivo_rechazo, p.verificacion, p.oculto, p.prueba, p.creado AS p_creado, p.actualizado, p.publicado_en, p.pausado_por, p.verificacion_limite
        FROM cuentas c JOIN perfiles p ON p.cuenta_id = c.id WHERE c.id = $1`, [id]);
     const x = rows[0];
     if (!x) throw he(404, 'Acompañante no encontrada.');
@@ -102,7 +102,7 @@ export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUs
     ]);
     res.json({
       cuenta: { id: x.id, email: x.email, emailVerificado: x.email_verificado, estado: x.cuenta_estado, creado: x.creado, ultimoLogin: x.ultimo_login, aceptoTerminos: x.acepto_terminos, mayorEdadDeclarada: x.mayor_edad_declarada, nombreCompleto: x.nombre_completo || null },
-      perfil: { slug: x.slug, datos: x.datos || {}, estado: x.estado, motivoRechazo: x.motivo_rechazo, verificacion: x.verificacion, oculto: x.oculto, creado: x.p_creado, actualizado: x.actualizado, publicadoEn: x.publicado_en },
+      perfil: { slug: x.slug, datos: x.datos || {}, estado: x.estado, motivoRechazo: x.motivo_rechazo, verificacion: x.verificacion, oculto: x.oculto, prueba: x.prueba, creado: x.p_creado, actualizado: x.actualizado, publicadoEn: x.publicado_en },
       fotos: fotos.rows.map((f) => ({ id: f.id, orden: f.orden, url: f.url, urlMini: f.url_mini, ancho: f.ancho, alto: f.alto, creado: f.creado })),
       verificaciones: verifs.rows.map((v) => ({ id: v.id, estado: v.estado, motivo: v.motivo, creado: v.creado, revisado: v.revisado, revisadoPor: v.revisado_por, tieneSelfie: v.s, tieneDocumento: v.d, tieneDorso: v.o, formato: Number(v.formato) || 1, consentimiento: v.consentimiento_at, archivosBorrados: v.archivos_borrados, nombreCompleto: v.nombre_completo || null, manual: !!v.manual })),
       historias: hist.rows.map((h) => ({ id: h.id, tipo: h.tipo || 'foto', estado: h.estado || 'listo', url: h.url, urlMini: h.url_mini, texto: h.texto, segundos: h.segundos == null ? null : Number(h.segundos), error: h.error || null, creado: h.creado, expira: h.expira })),
@@ -263,6 +263,39 @@ export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUs
     if (aviso) await av.email(id, aviso);
     else if (antes !== b.estado && textos[b.estado]) await planes.mail(id, ...textos[b.estado]);
     res.json({ ok: true, perfil: rows[0] });
+  }));
+
+  /* Acompañante de prueba (14/12/2026, pedido de Juan): para probar todas las funciones del sitio (también una compra real de
+     contenido con Mercado Pago) con una cuenta que el público no ve. Marcada, su perfil no existe para el público: no sale en
+     ningún lado del sitio (inicio, planes, lugares, Cerca, Swipe, Shorts, Stars, historias, destacadas, mapa del sitio ni
+     contadores) y su /perfil/<slug> responde como el de un perfil que no existe, tampoco por link directo. Solo se ve desde el
+     navegador del admin con el modo prueba prendido (POST /acompanantes/:id/modo-prueba, más abajo). Sus ventas de contenido se
+     guardan con la marca "prueba" (lib/contenido.js) y no suman a los totales de Ventas ni de Métricas; las que ya existen
+     conservan la marca que tenían al crearse. No avisa a la acompañante. */
+  r.post('/acompanantes/:id/prueba', apiPost, ah(async (req, res) => {
+    const id = uuid(req);
+    const b = body(req);
+    if (typeof b.prueba !== 'boolean') throw he(400, 'Indicá si es de prueba (true o false).');
+    const { rows } = await pool.query('UPDATE perfiles SET prueba = $2 WHERE cuenta_id = $1 RETURNING prueba', [id, b.prueba]);
+    if (!rows[0]) throw he(404, 'Acompañante no encontrada.');
+    invalidar();
+    log('admin: acompañante de prueba', rows[0].prueba ? 'activado' : 'desactivado', 'para', id, 'por', adminUser);
+    res.json({ ok: true, prueba: rows[0].prueba });
+  }));
+
+  /* Modo prueba (14/12/2026, pedido de Juan; lib/modo-prueba.js): botón "Ver el sitio en modo prueba" de la ficha de una acompañante
+     de prueba. Pone en el navegador del admin la cookie firmada del modo prueba (el admin y el sitio comparten origen, así que
+     la cookie llega al sitio) y devuelve la dirección del sitio para abrirlo en otra pestaña. Dura 12 horas. Solo para
+     cuentas marcadas como de prueba. Es el único lugar donde se pone la cookie. */
+  r.post('/acompanantes/:id/modo-prueba', apiPost, ah(async (req, res) => {
+    const id = uuid(req);
+    if (!modoPrueba || !modoPrueba.habilitado) throw he(503, 'El modo prueba no está disponible en este servidor.');
+    const { rows } = await pool.query('SELECT prueba FROM perfiles WHERE cuenta_id = $1', [id]);
+    if (!rows[0]) throw he(404, 'Acompañante no encontrada.');
+    if (!rows[0].prueba) throw he(409, 'Esta acompañante no está marcada como de prueba.');
+    const { vence } = modoPrueba.emitir(res);
+    log('admin: modo prueba prendido por', adminUser, 'hasta', vence.toISOString());
+    res.json({ ok: true, url: '/', vence });
   }));
 
   // Borrar una historia (foto o video): fila + archivos. Sin aviso a la acompañante.
@@ -451,7 +484,7 @@ export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUs
     // Perfiles que se verían en el sitio (mismo criterio que routes/sitio.js), para saber cuándo apagar la home provisoria
     const { rows: [pub] } = await pool.query(
       `SELECT count(*)::int AS n FROM perfiles p JOIN cuentas c ON c.id = p.cuenta_id
-        WHERE p.estado = 'publicado' AND NOT p.oculto AND c.estado = 'activa'`);
+        WHERE ${PERFIL_PUBLICO_SQL}`);
     return {
       precios,
       packs: await planes.creditos.packs({ precios, crudo: true }),

@@ -281,3 +281,16 @@ html[data-prod="sitio"] input,html[data-prod="sitio"] textarea,html[data-prod="s
   .sp-bell-it{padding:12px 14px;min-height:56px}
 }
 @media(prefers-reduced-motion:reduce){.sp-bell-panel,.sp-bell-sk{animation:none}}
+/* Modo prueba (14/12/2026, pedido de Juan; prod-modo-prueba.js): barra discreta de 32 px arriba de todo, solo en el navegador del admin
+   con el modo prueba prendido (el servidor marca <html data-modo-prueba>). Le resta su alto al Swipe y al inicio, como la sugerencia de idioma. */
+html[data-modo-prueba]{--sr-demo-h:32px}
+html[data-modo-prueba] main#app{min-height:calc(100vh - var(--header-h) - 32px)}
+@media(max-width:899px){html[data-modo-prueba]:has(#hhLangHint){--sr-demo-h:80px}}
+.sr-mp{display:flex;align-items:center;justify-content:center;gap:10px;height:32px;padding:0 12px;overflow:hidden;white-space:nowrap;background:var(--berry-tint);border-bottom:1px solid rgba(255,92,138,.38);color:var(--fg);font-size:12px;line-height:1}
+.sr-mp strong{color:var(--berry);font-weight:800;letter-spacing:.02em}
+.sr-mp-txt{color:var(--muted);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sr-mp-out{flex:none;border:1px solid rgba(255,92,138,.5);background:transparent;color:var(--berry);border-radius:999px;padding:3px 11px;font:inherit;font-weight:700;cursor:pointer}
+.sr-mp-out:hover{background:var(--berry);color:var(--berry-ink)}
+.sr-mp-out:disabled{opacity:.6;cursor:default}
+.sr-mp-out:focus-visible{outline:2px solid var(--berry);outline-offset:2px}
+@media(max-width:560px){.sr-mp-txt{display:none}}

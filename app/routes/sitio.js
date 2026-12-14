@@ -1,14 +1,19 @@
 // API pública del sitio: /api/sitio/...
 //   GET  estado         → todo lo que el sitio público necesita (perfiles publicados con sus destacadas, historias activas, catálogos).
 //                         Con la home provisoria prendida (ajustes.prelanzamiento: true) no trae perfiles, historias ni lugares.
-//   GET  perfil/:slug   → un perfil publicado.
+//   GET  estado-prueba  → lo mismo, para un navegador con el modo prueba prendido (lib/modo-prueba.js): con las cuentas de
+//                         prueba como si fueran públicas y sin la home provisoria. Sin la cookie no existe (404). Nunca se guarda
+//                         en ninguna caché (private, no-store), y el estado público de arriba nunca las incluye.
+//   GET  perfil/:slug   → un perfil publicado (con el modo prueba, también uno de prueba).
 //   POST reporte        → denuncia sobre un perfil (misma tabla que /api/denuncia).
 //   POST evento         → contador de tráfico (visitas, clics en WhatsApp/Telegram) sin datos personales.
-// El estado se arma una vez cada 30 s como máximo; invalidarSitio() fuerza recalcularlo (lo llaman cuenta y admin).
+//   POST modo-prueba/salir → apaga el modo prueba de ese navegador (borra la cookie).
+// El estado se arma una vez cada 30 s como máximo (cada uno, el público y el de prueba, con su propia caché);
+// invalidarSitio() fuerza recalcularlos (lo llaman cuenta y admin).
 import { paquete, enviar } from '../lib/compresion.js';
 import express from 'express';
 import { cargarCatalogos } from '../lib/catalogos.js';
-import { perfilPublico } from '../lib/perfiles.js';
+import { perfilPublico, PERFIL_PUBLICO_SQL, PERFIL_VISIBLE_PRUEBA_SQL } from '../lib/perfiles.js';
 import { limitesDe, planesEfectivos, destacadosVigentes, PLANES_PREVIEW } from '../lib/planes-ref.js';
 import { sameOrigin } from '../lib/auth.js';
 import { mezclarPrecios, mezclarDestacado } from '../lib/planes.js';
@@ -21,11 +26,11 @@ const EVENTOS_POR_IP = 120;
 const EVENTOS_VENTANA = 10 * 60 * 1000;
 
 const TTL = 30 * 1000;
-let cache = null;
-let cacheAt = 0;
-let pending = null;
+// Dos estados, cada uno con su caché: el público (el de todos) y el de prueba (solo para un navegador con el modo prueba
+// prendido: trae las cuentas de prueba). Nunca se mezclan: el público no las incluye jamás.
+const caches = { publico: { v: null, at: 0, pendiente: null }, prueba: { v: null, at: 0, pendiente: null } };
 
-export function invalidarSitio() { cache = null; }
+export function invalidarSitio() { caches.publico.v = null; caches.prueba.v = null; }
 
 // Historias destacadas (lib/destacadas.js): server.js pasa la instancia al arrancar.
 let destacadasInst = null;
@@ -121,14 +126,20 @@ export async function perfilesPublicos(pool, planesInst, perfiles, cat) {
   return { lista, historias: historias.rows };
 }
 
-export async function armarEstado(pool, planesInst) {
+/* prueba: el estado para un navegador con el modo prueba prendido (lib/modo-prueba.js, 14/12/2026, pedido de Juan): las
+   cuentas de prueba cuentan como públicas y la home provisoria no esconde nada, para poder probar todas las funciones. El
+   estado público (sin prueba) usa PERFIL_PUBLICO_SQL (lib/perfiles.js): ni listas, ni historias, ni lugares, ni destacadas
+   de una cuenta de prueba. Todo lo que el sitio lista o cuenta sale de uno de estos dos estados: inicio, planes, lugares,
+   Cerca, Swipe, Shorts, Stars, historias, destacadas, mapa del sitio y SEO. */
+export async function armarEstado(pool, planesInst, { prueba = false } = {}) {
   const cat = await cargarCatalogos(pool);
-  // Home provisoria (lib/prelanzamiento.js): sin perfiles, historias ni lugares; el sitio muestra solo la portada
-  const pre = prelanzamientoActivo(cat.ajustes);
+  // Home provisoria (lib/prelanzamiento.js): sin perfiles, historias ni lugares; el sitio muestra solo la portada.
+  // En modo prueba el sitio funciona como si estuviera abierto.
+  const pre = !prueba && prelanzamientoActivo(cat.ajustes);
   const { rows: perfiles } = pre ? { rows: [] } : await pool.query(
     `SELECT p.cuenta_id, p.slug, p.datos, p.actualizado, p.publicado_en
        FROM perfiles p JOIN cuentas c ON c.id = p.cuenta_id
-      WHERE p.estado = 'publicado' AND NOT p.oculto AND c.estado = 'activa'
+      WHERE ${prueba ? PERFIL_VISIBLE_PRUEBA_SQL : PERFIL_PUBLICO_SQL}
       ORDER BY p.publicado_en DESC NULLS LAST, p.cuenta_id`,
   );
   const { lista, historias } = await perfilesPublicos(pool, planesInst, perfiles, cat);
@@ -149,19 +160,22 @@ export async function armarEstado(pool, planesInst) {
   };
 }
 
-export async function estadoSitio(pool, planesInst) {
-  if (cache && Date.now() - cacheAt < TTL) return cache;
-  if (!pending) {
-    pending = armarEstado(pool, planesInst).then((e) => { cache = e; cacheAt = Date.now(); return e; }).finally(() => { pending = null; });
+export async function estadoSitio(pool, planesInst, { prueba = false } = {}) {
+  const c = prueba ? caches.prueba : caches.publico;
+  if (c.v && Date.now() - c.at < TTL) return c.v;
+  if (!c.pendiente) {
+    c.pendiente = armarEstado(pool, planesInst, { prueba }).then((e) => { c.v = e; c.at = Date.now(); return e; }).finally(() => { c.pendiente = null; });
   }
-  return pending;
+  return c.pendiente;
 }
 
 export function createSitioRouter(ctx) {
-  const { pool, rl, ipHash, validateDenuncia, notify, config, state } = ctx;
+  const { pool, rl, ipHash, validateDenuncia, notify, config, state, modoPrueba } = ctx;
   const rlEv = ctx.rlEventos || rl; // límite de los contadores de tráfico (aparte del general, ver server.js)
   const r = express.Router();
   const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+  // ¿Este navegador tiene el modo prueba prendido? (cookie firmada, ver lib/modo-prueba.js)
+  const enPrueba = (req) => !!(modoPrueba && modoPrueba.activo(req));
   r.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
     if (state && !state.dbReady) return res.status(503).json({ ok: false, error: 'El servicio no está disponible en este momento.' });
@@ -171,12 +185,31 @@ export function createSitioRouter(ctx) {
   // El estado es lo único que el sitio pide al entrar: va comprimido (brotli/gzip), con ETag (304 si no cambió)
   // y caché corta en el navegador y en Cloudflare (se rearma cada 30 s o al cambiar algo).
   const paquetes = new WeakMap();
-  r.get('/estado', ah(async (req, res) => {
-    const e = await estadoSitio(pool, ctx.planes);
+  const paqueteDe = (e) => {
     let p = paquetes.get(e);
     if (!p) { p = paquete(JSON.stringify(e), { calidadBr: 5 }); paquetes.set(e, p); }
-    return enviar(req, res, p, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=30, stale-while-revalidate=60' });
+    return p;
+  };
+  r.get('/estado', ah(async (req, res) => {
+    const e = await estadoSitio(pool, ctx.planes);
+    return enviar(req, res, paqueteDe(e), { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=30, stale-while-revalidate=60' });
   }));
+
+  // Modo prueba (14/12/2026, pedido de Juan): el estado con las cuentas de prueba, solo con la cookie del modo prueba. Es otra
+  // dirección (no /estado) para que ninguna caché del navegador o de Cloudflare mezcle uno con el otro, y sin la cookie no
+  // existe: cae en el "No encontrado" de siempre.
+  r.get('/estado-prueba', ah(async (req, res, next) => {
+    if (!enPrueba(req)) return next();
+    const e = await estadoSitio(pool, ctx.planes, { prueba: true });
+    return enviar(req, res, paqueteDe(e), { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow' });
+  }));
+
+  // Botón "Salir" de la barra del modo prueba: borra la cookie de ese navegador
+  r.post('/modo-prueba/salir', (req, res) => {
+    if (!sameOrigin(req) || req.headers['x-sr'] !== '1') return res.status(403).json({ ok: false, error: 'Origen no permitido.' });
+    if (modoPrueba) modoPrueba.salir(res);
+    res.json({ ok: true });
+  });
 
   r.get('/perfil/:slug', ah(async (req, res) => {
     // Mismo tope que el buscador de ubicaciones: 300 por minuto por conexión (un visitante real no se acerca).
@@ -184,9 +217,12 @@ export function createSitioRouter(ctx) {
     if (!rlEv.allowed(key, 300, 60 * 1000)) return res.status(429).json({ ok: false, error: 'Demasiados pedidos seguidos. Probá de nuevo en un minuto.' });
     rlEv.hit(key);
     if (!/^[a-z0-9-]{1,60}$/.test(req.params.slug)) return res.status(404).json({ ok: false, error: 'Perfil no encontrado.' });
-    const e = await estadoSitio(pool, ctx.planes);
+    // Con el modo prueba prendido, una cuenta de prueba cuenta como cualquier otro perfil; sin él, no existe
+    const prueba = enPrueba(req);
+    const e = await estadoSitio(pool, ctx.planes, { prueba });
     const p = e.perfiles.find((x) => x.slug === req.params.slug);
     if (!p) return res.status(404).json({ ok: false, error: 'Perfil no encontrado.' });
+    if (prueba) res.set({ 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow' });
     res.json(p);
   }));
 
@@ -219,6 +255,7 @@ export function createSitioRouter(ctx) {
      de la pestaña, solo para Admin → Métricas; nunca la dirección de donde vino; sin origen = "sin dato").
      Solo se suma 1 al contador del día; la IP se usa únicamente en memoria para el límite de envíos y
      nunca se escribe. Navegadores automáticos: 204 sin contar. Home provisoria: no hay perfiles, nada que contar.
+     Un navegador con el modo prueba prendido (lib/modo-prueba.js): 204 sin contar.
      Las visitas repetidas en la misma pestaña las descarta el navegador (sessionStorage). */
   r.post('/evento', express.json({ limit: '1kb' }), ah(async (req, res) => {
     if (!sameOrigin(req) || req.headers['x-sr'] !== '1') return res.status(403).json({ ok: false, error: 'Origen no permitido.' });
@@ -231,6 +268,8 @@ export function createSitioRouter(ctx) {
     const origen = b.origen == null ? null : b.origen;
     if (origen !== null && !ORIGENES.includes(origen)) return res.status(400).json({ ok: false, error: 'Origen inválido.' });
     if (esBot(req.headers['user-agent'])) return res.status(204).end();
+    // Modo prueba: lo que se hace probando el sitio no suma visitas, toques ni nada a los números
+    if (enPrueba(req)) return res.status(204).end();
     const ip = ipHash(req);
     const key = 'ev:' + ip;
     if (!rlEv.allowed(key, EVENTOS_POR_IP, EVENTOS_VENTANA)) return res.status(429).json({ ok: false, error: 'Demasiados eventos.' });

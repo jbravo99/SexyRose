@@ -510,11 +510,11 @@
     // Nombre completo (interno): el aprobado, o el del último envío todavía sin verificar
     const ncLinea = (r) => (r.nombreCompleto ? `<div class="tiny muted ellipsis" style="max-width:240px" title="Nombre completo${r.nombreCompletoVerificado ? ' (verificado)' : ' (sin verificar)'}"><span data-noi18n>${esc(r.nombreCompleto)}</span>${r.nombreCompletoVerificado ? '' : ' · sin verificar'}</div>` : '');
     const table = `<div class="table-wrap pa-table"><table class="table"><thead><tr><th></th><th>Nombre</th><th>Ubicación</th><th>Plan</th><th>Estado</th><th>Verificación</th><th>Email</th><th>Alta</th></tr></thead><tbody>
-      ${items.map((r) => `<tr class="pa-rowlink" data-go="#admin.acompanantes.${esc(r.cuentaId)}"><td>${thumb(r.fotoPrincipal, r.displayName, 40)}</td><td>${linkCuenta(r.cuentaId, r.displayName)}${r.oculto ? ' <span class="badge neutral">Oculta</span>' : ''}${r.cuentaEstado && r.cuentaEstado !== 'activa' ? ` <span class="badge danger">Cuenta ${esc(r.cuentaEstado)}</span>` : ''}<div class="tiny muted">${r.fotos || 0} ${HH.plural(r.fotos || 0, 'foto', 'fotos')}</div></td><td class="small">${esc(lugar(r.ciudad, r.provincia)) || '<span class="muted">—</span>'}</td><td>${planBadge(r.plan)}</td><td>${badge(ESTADO_PERFIL[r.estado], r.estado)}</td><td>${badge(VERIF[r.verificacion], r.verificacion)}</td><td class="small">${mail(r)}</td><td class="small muted">${dia(r.creado)}</td></tr>`).join('')}
+      ${items.map((r) => `<tr class="pa-rowlink" data-go="#admin.acompanantes.${esc(r.cuentaId)}"><td>${thumb(r.fotoPrincipal, r.displayName, 40)}</td><td>${linkCuenta(r.cuentaId, r.displayName)}${r.oculto ? ' <span class="badge neutral">Oculta</span>' : ''}${r.prueba ? ' <span class="badge warn">Prueba</span>' : ''}${r.cuentaEstado && r.cuentaEstado !== 'activa' ? ` <span class="badge danger">Cuenta ${esc(r.cuentaEstado)}</span>` : ''}<div class="tiny muted">${r.fotos || 0} ${HH.plural(r.fotos || 0, 'foto', 'fotos')}</div></td><td class="small">${esc(lugar(r.ciudad, r.provincia)) || '<span class="muted">—</span>'}</td><td>${planBadge(r.plan)}</td><td>${badge(ESTADO_PERFIL[r.estado], r.estado)}</td><td>${badge(VERIF[r.verificacion], r.verificacion)}</td><td class="small">${mail(r)}</td><td class="small muted">${dia(r.creado)}</td></tr>`).join('')}
       </tbody></table></div>`;
     const cards = `<div class="pa-cards">${items.map((r) => `<a class="card stack pa-accard" style="gap:8px" href="#admin.acompanantes.${esc(r.cuentaId)}" data-go="#admin.acompanantes.${esc(r.cuentaId)}">
         <div class="row nowrap" style="gap:10px">${thumb(r.fotoPrincipal, r.displayName, 52)}<div class="grow" style="min-width:0"><div class="row between nowrap" style="gap:6px"><strong class="ellipsis" data-noi18n>${esc(r.displayName || 'Sin nombre')}</strong>${planBadge(r.plan)}</div><div class="small muted ellipsis">${esc(lugar(r.ciudad, r.provincia)) || 'Sin ubicación'}</div></div></div>
-        <div class="row" style="gap:6px">${badge(ESTADO_PERFIL[r.estado], r.estado)}${badge(VERIF[r.verificacion], r.verificacion)}${r.oculto ? '<span class="badge neutral">Oculta</span>' : ''}</div>
+        <div class="row" style="gap:6px">${badge(ESTADO_PERFIL[r.estado], r.estado)}${badge(VERIF[r.verificacion], r.verificacion)}${r.oculto ? '<span class="badge neutral">Oculta</span>' : ''}${r.prueba ? '<span class="badge warn">Prueba</span>' : ''}</div>
         <div class="tiny muted ellipsis">${esc(r.email)}${r.emailVerificado ? ' · email confirmado' : ' · email sin confirmar'} · alta ${dia(r.creado)}</div>${ncLinea(r)}
       </a>`).join('')}</div>`;
     return table + cards;
@@ -676,11 +676,13 @@
             ${est === 'publicado' ? btnE('pausado', 'Pausar', 'clock') : ''}
             ${est !== 'suspendido' ? btnE('suspendido', 'Suspender', 'ban', 'danger') : ''}
             ${est !== 'rechazado' && est !== 'publicado' ? btnE('rechazado', 'Rechazar perfil', 'x', 'ghost') : ''}
-            ${est === 'publicado' && p.slug ? `<a class="btn ghost sm" href="/perfil/${esc(p.slug)}" target="_blank" rel="noopener noreferrer">${icon('external')} Ver perfil público</a>` : ''}
+            ${est === 'publicado' && p.slug && !p.prueba ? `<a class="btn ghost sm" href="/perfil/${esc(p.slug)}" target="_blank" rel="noopener noreferrer">${icon('external')} Ver perfil público</a>` : ''}
           </div>
           ${d.pausadoPorVerificacion ? `<div class="notice warn">${icon('clock')}<span>Pausado solo: no mandó la verificación dentro de los 7 días. Vuelve a publicarse solo cuando la mande.</span></div>` : ''}
           ${d.verificacionLimite ? `<div class="notice warn">${icon('clock')}<span>Publicado sin verificar: tiene hasta el <strong>${fecha(d.verificacionLimite)}</strong> para mandar la verificación. Si no, se pausa solo.</span></div>` : ''}
           ${est !== 'publicado' && p.verificacion !== 'verificada' ? `<p class="tiny muted">${['sin_enviar', 'rechazada'].includes(p.verificacion) ? 'Todavía no está verificada: podés publicarlo igual. Se la pedís por email cuando quieras.' : 'Mandó la verificación y todavía no la revisaste: podés publicarlo igual.'}</p>` : ''}
+          <div class="row between" style="gap:12px;flex-wrap:nowrap;border-top:1px solid var(--line);padding-top:12px"><div class="grow"><div style="font-weight:700;font-size:14px">Acompañante de prueba</div><div class="small muted">Para probar todas las funciones del sitio sin que el público la vea: no existe para nadie (ni en el sitio ni por link directo). Solo la ves vos, con «Ver el sitio en modo prueba». Sus ventas de contenido no suman a los totales.${p.prueba && est !== 'publicado' ? ' Para verla en el modo prueba tiene que estar publicada.' : ''}</div></div><button type="button" class="switch" role="switch" aria-checked="${!!p.prueba}" aria-label="Acompañante de prueba" data-action="prodAcPrueba" data-id="${esc(c.id)}"></button></div>
+          ${p.prueba ? `<div class="stack" style="gap:6px"><div><button type="button" class="btn sm" data-action="prodAcModoPrueba" data-id="${esc(c.id)}">${icon('external')} Ver el sitio en modo prueba</button></div><p class="tiny muted">Prende el modo prueba en este navegador por 12 horas y abre el sitio en otra pestaña: ahí ves a las acompañantes de prueba y todo el sitio como si estuviera abierto, y podés comprar y pedir. Lo que hagas ahí no suma visitas ni clics. Se sale con «Salir» en la barra «Modo prueba» de arriba.</p></div>` : ''}
         </section>`;
       const fotos = d.fotos || [];
       const fotosCard = `<section class="card stack" style="gap:12px">
@@ -1610,6 +1612,35 @@
       else if (to === 'suspendido') pedirMotivo({ title: 'Suspender perfil', intro: 'El perfil deja de verse. Usalo ante incumplimientos de las normas.', motivos: MOTIVOS_PERFIL, okLabel: 'Suspender', cls: 'danger', onOk: run });
       else pedirMotivo({ title: 'Rechazar perfil', intro: 'Le mandamos el motivo para que lo corrija y lo vuelva a enviar.', motivos: MOTIVOS_PERFIL, okLabel: 'Rechazar', cls: 'danger', onOk: run });
     },
+    // Ficha → Acompañante de prueba: se guarda al confirmar (POST /acompanantes/:id/prueba); no le avisa a ella
+    prodAcPrueba(el) {
+      const id = el.dataset.id; const k = 'acd:' + id;
+      const next = el.getAttribute('aria-checked') !== 'true';
+      HH.confirm({
+        title: next ? 'Marcar como acompañante de prueba' : 'Sacar la marca de prueba',
+        text: next ? 'Su perfil deja de existir para el público: no sale en ningún lugar del sitio ni abre por link directo. Solo la ves vos, con «Ver el sitio en modo prueba». Sus ventas de contenido no suman a los totales.'
+          : 'Su perfil vuelve a verse en el sitio para todos si está publicado. Las ventas de prueba que ya hizo siguen marcadas aparte; las nuevas suman a los totales.',
+        okLabel: next ? 'Marcar' : 'Sacar la marca',
+        onOk: () => {
+          el.disabled = true;
+          HH.api('POST', '/acompanantes/' + encodeURIComponent(id) + '/prueba', { prueba: next })
+            .then(() => { HH.toast(next ? 'Marcada como acompañante de prueba' : 'Ya no es acompañante de prueba', { type: 'ok' }); after([k, 'ac']); })
+            .catch((e) => { el.disabled = false; fail(e); });
+        },
+      });
+    },
+    // Ficha → Ver el sitio en modo prueba (14/12/2026, pedido de Juan): el servidor pone la cookie firmada del modo prueba en este
+    // navegador (POST /acompanantes/:id/modo-prueba; el admin y el sitio comparten origen) y se abre el sitio en otra pestaña.
+    prodAcModoPrueba(el) {
+      el.disabled = true;
+      HH.api('POST', '/acompanantes/' + encodeURIComponent(el.dataset.id) + '/modo-prueba', {})
+        .then((r) => {
+          el.disabled = false;
+          window.open((r && r.url) || '/', '_blank', 'noreferrer');
+          HH.toast('Modo prueba prendido en este navegador por 12 horas. Si no se abrió el sitio, abrilo en otra pestaña.', { type: 'ok' });
+        })
+        .catch((e) => { el.disabled = false; fail(e); });
+    },
     prodPlanManual(el) {
       const id = el.dataset.id; const k = 'acd:' + id;
       HH.modal({ title: 'Asignar plan manual', body: `<div class="stack" style="gap:12px">
@@ -1919,8 +1950,9 @@
       const t = d.totales || {};
       const items = d.items || [];
       body = `<div class="adm-stats">${stat('Ventas aprobadas', (t.ventas || 0).toLocaleString('es-AR'), 'desde el comienzo')}${stat('Vendido', pesosAr(t.monto), 'en pesos')}${stat('Comisión', pesosAr(t.comision), 'en pesos', 'accent')}</div>
+        ${items.some((v) => v.prueba) ? '<p class="tiny muted" style="margin:0">Las ventas de prueba no suman en estos totales.</p>' : ''}
         ${items.length ? `<div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Fecha</th><th>Acompañante</th><th>Tipo</th><th>Contenido</th><th>Monto</th><th>Comisión</th><th>Cuenta</th><th>Estado</th></tr></thead><tbody>
-          ${items.map((v) => { const [cls, lb] = VC_ESTADO[v.estado] || VC_ESTADO.pendiente; return `<tr><td class="nowrap">${esc(fecha(v.pagado || v.creado))}</td><td>${v.acompanante && v.acompanante.id ? `<a href="#admin.acompanantes.${esc(v.acompanante.id)}" data-go="#admin.acompanantes.${esc(v.acompanante.id)}">${esc(v.acompanante.nombre || '—')}</a>` : '—'}</td><td><span class="badge ${v.tipo === 'pedido' ? 'info' : 'neutral'}">${v.tipo === 'pedido' ? 'Pedido' : 'Pack'}</span></td><td>${esc(v.titulo)}</td><td class="num">${pesosAr(v.monto)}</td><td class="num">${pesosAr(v.comision)} <span class="tiny muted">(${esc(String(v.comisionPct))} %)</span></td><td>${esc(v.cuenta)}</td><td><span class="badge ${cls}">${lb}</span></td></tr>`; }).join('')}
+          ${items.map((v) => { const [cls, lb] = VC_ESTADO[v.estado] || VC_ESTADO.pendiente; return `<tr><td class="nowrap">${esc(fecha(v.pagado || v.creado))}</td><td>${v.acompanante && v.acompanante.id ? `<a href="#admin.acompanantes.${esc(v.acompanante.id)}" data-go="#admin.acompanantes.${esc(v.acompanante.id)}">${esc(v.acompanante.nombre || '—')}</a>` : '—'}</td><td><span class="badge ${v.tipo === 'pedido' ? 'info' : 'neutral'}">${v.tipo === 'pedido' ? 'Pedido' : 'Pack'}</span></td><td>${esc(v.titulo)}</td><td class="num">${pesosAr(v.monto)}</td><td class="num">${pesosAr(v.comision)} <span class="tiny muted">(${esc(String(v.comisionPct))} %)</span></td><td>${esc(v.cuenta)}</td><td><span class="badge ${cls}">${lb}</span>${v.prueba ? ' <span class="badge warn">Prueba</span>' : ''}</td></tr>`; }).join('')}
         </tbody></table></div></div>` : `<div class="card"><div class="empty">${icon('bag')}<h4>Todavía no hay ventas</h4><p class="small">Acá aparecen las compras de contenido apenas el comprador inicia el pago en Mercado Pago.</p></div></div>`}`;
     }
     const right = `<button type="button" class="btn ghost sm" data-action="prodRetry" data-k="vcv">${icon('refresh')} Actualizar</button>`;

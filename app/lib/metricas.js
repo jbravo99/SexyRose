@@ -3,6 +3,8 @@
 //     Nunca se guarda IP, navegador, cookie ni ningún identificador de quien mira: solo los totales del día.
 //   - metricasPeriodo(): todas las series de un período (7 d, 30 d, 90 d, 12 m) para el panel, en hora Argentina.
 
+import { PERFIL_PUBLICO_SQL } from './perfiles.js';
+
 export const TZ = 'America/Argentina/Buenos_Aires';
 export const TIPOS_EVENTO = ['pagina', 'vista', 'whatsapp', 'telegram'];
 
@@ -221,10 +223,11 @@ export async function metricasPeriodo(pool, { periodo = '30d', ahora = null, pla
     const [{ rows: [c] }, { rows: pub }, { rows: [pz] }] = await Promise.all([
       pool.query(`SELECT count(*) FILTER (WHERE c.estado = 'activa')::int AS activas,
                          count(*) FILTER (WHERE c.estado = 'activa' AND p.verificacion = 'verificada')::int AS verificadas,
-                         count(*) FILTER (WHERE c.estado = 'activa' AND p.estado = 'publicado' AND NOT p.oculto)::int AS publicadas
+                         count(*) FILTER (WHERE c.estado = 'activa' AND p.estado = 'publicado' AND NOT p.oculto AND NOT p.prueba)::int AS publicadas
                     FROM cuentas c LEFT JOIN perfiles p ON p.cuenta_id = c.id`),
+      // Los perfiles que ve el público (lib/perfiles.js): una cuenta de prueba no es oferta del sitio
       pool.query(`SELECT p.cuenta_id FROM perfiles p JOIN cuentas c ON c.id = p.cuenta_id
-                   WHERE p.estado = 'publicado' AND NOT p.oculto AND c.estado = 'activa'`),
+                   WHERE ${PERFIL_PUBLICO_SQL}`),
       pool.query('SELECT count(*)::int AS n FROM renovaciones_pendientes'),
     ]);
     const plan = { E: 0, D: 0, C: 0, S: 0 };
@@ -237,7 +240,8 @@ export async function metricasPeriodo(pool, { periodo = '30d', ahora = null, pla
 
   const [cred, venta, regs, verif, gasto, renov, pausas, termin, cli, sol, conv, msj, traf, planesT, ft, cot] = await Promise.all([
     medir({ de: 'pedidos_creditos', donde: "estado = 'confirmado'", col: 'confirmado', aggs: { usd: 'sum(paga_usd)', n: 'count(*)' }, grupo: "COALESCE(moneda_asistente, 'sin')" }),
-    medir({ de: 'ventas_contenido', donde: "estado = 'aprobada'", col: 'pagado', aggs: { n: 'count(*)', monto: 'sum(monto_centavos)', comision: 'sum(comision_centavos)' }, grupo: 'tipo' }),
+    // Las ventas de una cuenta de prueba (ventas_contenido.prueba, se marca al crearlas) no suman a los números del negocio
+    medir({ de: 'ventas_contenido', donde: "estado = 'aprobada' AND NOT prueba", col: 'pagado', aggs: { n: 'count(*)', monto: 'sum(monto_centavos)', comision: 'sum(comision_centavos)' }, grupo: 'tipo' }),
     medir({ de: 'cuentas', col: 'creado' }),
     medir({ de: "(SELECT cuenta_id, min(revisado) AS t FROM verificaciones WHERE estado = 'aprobada' AND revisado IS NOT NULL GROUP BY cuenta_id) v", col: 't' }),
     medir({ de: 'creditos_movimientos', donde: `tipo IN (${TIPOS_GASTO.map((t) => `'${t}'`).join(', ')})`, col: 'creado', aggs: { c: '-sum(centavos)' }, grupo: 'tipo' }),

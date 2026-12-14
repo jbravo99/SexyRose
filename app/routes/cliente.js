@@ -32,9 +32,12 @@ function errorPassword(pw, email) {
   return null;
 }
 
-export function createClienteRouter({ pool, rl, ipHash, auth, authCli, solicitudes, contenido, state, log = () => {}, dormirAuth }) {
+export function createClienteRouter({ pool, rl, ipHash, auth, authCli, solicitudes, contenido, state, log = () => {}, dormirAuth, modoPrueba = null }) {
   const r = express.Router();
   const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+  // Modo prueba (14/12/2026, pedido de Juan; lib/modo-prueba.js): el navegador del admin con la cookie firmada ve las cuentas de
+  // prueba y usa el sitio como si estuviera abierto (también con la home provisoria): puede registrarse y pedirle a una de prueba.
+  const enPrueba = (req) => !!(modoPrueba && modoPrueba.activo(req));
   const fail = (res, status, error, extra = {}) => res.status(status).json({ ok: false, error, ...extra });
   // Ingreso: límite duro por IP y por (IP, email); por email solo demora (nadie puede bloquear la cuenta de otro).
   const limLogin = crearLimitesAuth(rl, { prefijo: 'cli-login', dormirImpl: dormirAuth });
@@ -71,7 +74,7 @@ export function createClienteRouter({ pool, rl, ipHash, auth, authCli, solicitud
   // --- Registro / ingreso ----------------------------------------------------------------------
   r.post('/registro', ah(async (req, res) => {
     // Home provisoria (Admin → Ajustes): el registro de interesados está cerrado; las cuentas que ya existen ingresan igual
-    if (await prelanzamientoEn(pool)) return fail(res, 403, REGISTRO_CLIENTE_CERRADO, { registroCerrado: true });
+    if (!enPrueba(req) && await prelanzamientoEn(pool)) return fail(res, 403, REGISTRO_CLIENTE_CERRADO, { registroCerrado: true });
     const ipKey = 'cli-reg:' + ipHash(req);
     if (!limit(req, res, ipKey, 5, HOUR, 'Se crearon demasiadas cuentas desde tu conexión. Probá de nuevo en una hora.')) return;
     const b = body(req);
@@ -217,7 +220,7 @@ export function createClienteRouter({ pool, rl, ipHash, auth, authCli, solicitud
     const key = 'cli-ped:' + req.cliente.id;
     if (!limit(req, res, key, 10, 24 * HOUR, 'Hiciste muchos pedidos hoy. Probá mañana.')) return;
     const b = body(req);
-    const out = await solicitudes.crear(req.cliente.id, { slug: b.slug, texto: b.texto });
+    const out = await solicitudes.crear(req.cliente.id, { slug: b.slug, texto: b.texto, prueba: enPrueba(req) });
     rl.hit(key);
     res.status(201).json({ ok: true, ...out });
   }));
