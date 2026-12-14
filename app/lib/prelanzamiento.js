@@ -25,8 +25,15 @@ export function prelanzamientoActivo(ajustes) {
 // ¿Está prendido? (catálogos con caché de 1 minuto; el admin los invalida al guardar). Sin base: apagado (no hay
 // datos que esconder). Si la base falla: el valor por defecto.
 export async function prelanzamientoEn(pool) {
-  if (!pool) return false;
-  try { return prelanzamientoActivo((await cargarCatalogos(pool)).ajustes); } catch { return porDefecto; }
+  return (await prelanzamientoLeer(pool)).activo;
+}
+
+// Igual, pero dice también si la base falló: { activo, caida, error? }. Con la base caída `activo` es solo el valor por
+// defecto (no se sabe cómo está el ajuste): quien arma páginas para Google (routes/spa-sitio.js, /sitemap.xml) responde
+// 503 en esos casos, en vez de redirigir a la portada o dar un mapa parcial por haber adivinado "prendida".
+export async function prelanzamientoLeer(pool) {
+  if (!pool) return { activo: false, caida: false };
+  try { return { activo: prelanzamientoActivo((await cargarCatalogos(pool)).ajustes), caida: false }; } catch (error) { return { activo: porDefecto, caida: true, error }; }
 }
 
 export function validarPrelanzamiento(v) {

@@ -160,9 +160,15 @@ export function createSeoSitio({ datosPath, siteUrl = '', estado }) {
     return datos.v;
   }
   let cacheM = { estado: null, datos: null, m: null };
+  // null = el SEO del servidor no está configurado (falta seo-datos.json: desarrollo, pruebas o un build viejo); no es una
+  // caída y no toca la base. Si la base no entrega el estado, esto RECHAZA (nunca devuelve null): así quien responde
+  // páginas (routes/spa-sitio.js) y el mapa (/sitemap.xml) distinguen "sin SEO" de "base caída" y mandan 503 + Retry-After
+  // en vez de la cáscara sin etiquetas o un mapa parcial.
   async function actual() {
-    const [e, d] = await Promise.all([estado(), leerDatos()]);
-    if (!d || !e) return null;
+    const d = await leerDatos();
+    if (!d) return null;
+    const e = await estado();
+    if (!e) throw new Error('el estado del sitio no está disponible');
     if (cacheM.estado !== e || cacheM.datos !== d) cacheM = { estado: e, datos: d, m: modelo(e, d), d: { ...d, seo: (e.ajustes || {}).seo || null } };
     return { m: cacheM.m, d: cacheM.d };
   }
@@ -170,7 +176,8 @@ export function createSeoSitio({ datosPath, siteUrl = '', estado }) {
   // Texto de una plantilla: lo editado en Admin → SEO gana; si no, el de seo-datos.json
   const get = (d, path, lang) => seoTexto(d.defaults, d.seo, path, lang);
 
-  // Metadatos de una dirección. null = sin datos (seo-datos.json o la base no están): se sirve la cáscara tal cual.
+  // Metadatos de una dirección. null = SEO sin configurar (falta seo-datos.json): se sirve la cáscara tal cual.
+  // Si la base falla, rechaza con el error (ver actual()).
   async function meta(pathname) {
     const a = await actual(); if (!a) return null;
     const { m: M, d } = a;

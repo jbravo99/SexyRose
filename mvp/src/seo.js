@@ -96,11 +96,17 @@
   /* ---------- Metadatos de cada página ---------- */
   const PRIVATE = ['panel', 'admin', 'cuenta', 'chat', 'favoritos', 'compra', 'cliente'];
   const NOINDEX = ['swipe', 'shorts', 'cerca', 'links', 'login', '404'];
+  // ¿Llegaron los datos del sitio? En el sitio real lo reemplaza prod-sitio.js (false si /api/sitio/estado falló o vino
+  // vacío). Sin datos no se sabe si un lugar o un perfil existe, así que no se lo da por inexistente (noindex + 404) y el
+  // <head> queda como lo mandó el servidor (robots, canonical, hreflang). En el MVP y la demo los datos siempre están.
+  HH.seoDatosOk = () => true;
   HH.seoMeta = function (key, lang) {
     lang = lang || HH.lang || 'es'; key = key || 'inicio';
     const top = key.split('.')[0]; const site = HH.seoSite();
     const abs = (k, l) => site + HH.urlOf(k, l);
     const m = { key, lang, title: 'SexyRose', description: get('home.description', lang), robots: 'index,follow', status: 200, canonical: abs(key, lang), alternates: null, ld: [], type: 'website' };
+    // Sin datos: nada de 404 ni noindex, y applySeoHead no toca el <head> (sinDatos)
+    if (!HH.seoDatosOk()) { m.sinDatos = true; return m; }
     const alts = (k) => { const o = {}; LANGS.forEach(l => { o[l] = abs(k, l); }); o['x-default'] = abs(k, 'es'); return o; };
     const crumbsLd = (items) => ({ '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: items.map((it, i) => ({ '@type': 'ListItem', position: i + 1, name: it.name, item: it.url })) });
     const homeName = { es: 'Inicio', en: 'Home', pt: 'Início' }[lang];
@@ -147,6 +153,7 @@
   // Aplica los metadatos al <head>
   const setMeta = (attr, name, content) => { let el = document.head.querySelector(`meta[${attr}="${name}"]`); if (content == null || content === '') { if (el) el.remove(); return; } if (!el) { el = document.createElement('meta'); el.setAttribute(attr, name); document.head.appendChild(el); } el.setAttribute('content', content); };
   HH.applySeoHead = function (m) {
+    if (m.sinDatos) return; // sin datos del sitio queda el <head> del servidor (ver HH.seoDatosOk)
     document.title = m.title; document.documentElement.lang = m.lang;
     setMeta('name', 'description', m.description); setMeta('name', 'robots', m.robots);
     setMeta('property', 'og:title', m.title); setMeta('property', 'og:description', m.description); setMeta('property', 'og:type', m.type); setMeta('property', 'og:site_name', 'SexyRose');
@@ -166,7 +173,7 @@
       HH.applySeoHead(m); HH.seoCurrent = m;
       // Dirección vieja (slug anterior) → reemplaza por la actual
       const u = HH.locationUrl && HH.locationUrl(); const want = HH.urlOf(key);
-      if (u != null && m.status === 200 && /^(pais|lugar)\./.test(key) && u.replace(/\/$/, '') !== want.replace(/\/$/, '')) { if (HH.ROUTING === 'path') history.replaceState(null, '', want); else history.replaceState(null, '', '#' + want); }
+      if (u != null && m.status === 200 && !m.sinDatos && /^(pais|lugar)\./.test(key) && u.replace(/\/$/, '') !== want.replace(/\/$/, '')) { if (HH.ROUTING === 'path') history.replaceState(null, '', want); else history.replaceState(null, '', '#' + want); }
       langHint();
     } catch (e) { console.error(e); }
   });

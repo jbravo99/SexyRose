@@ -11,6 +11,12 @@
 // página de "no encontrado"). También arma el mapa del sitio (router.sitemap(), lo usa /sitemap.xml de server.js)
 // y sirve las fuentes (/assets/fonts/).
 //
+// Base caída: si no se puede leer la base (ni los ajustes ni el estado del sitio), no se sabe si la página existe ni si es
+// indexable. Las páginas públicas salen con 503 + Retry-After + Cache-Control: no-store (con la misma cáscara, así quien
+// entra ve el sitio) y no con 200 sin etiquetas, 404 o un 302 a la portada: Google vuelve a pedirlas después y conserva lo
+// que ya tenía. Quedan como siempre las secciones privadas (X-Robots-Tag: noindex) y el SEO sin configurar (sin
+// seo-datos.json la cáscara sale tal cual, con 200).
+//
 // Home provisoria (lib/prelanzamiento.js, Admin → Ajustes): mientras está prendida, todo lo que mostraría perfiles o
 // lugares responde 302 a la portada (en su idioma) y la portada sale con su propio título y descripción.
 //
@@ -27,10 +33,14 @@ import { paquete, enviar } from '../lib/compresion.js';
 import { createSeoSitio } from '../lib/seo-sitio.js';
 import { estadoSitio } from './sitio.js';
 import { mapaConfig, mapaOrigenes } from '../lib/mapa.js';
-import { prelanzamientoEn, ocultaEnPrelanzamiento, SEO_PRELANZAMIENTO } from '../lib/prelanzamiento.js';
+import { prelanzamientoLeer, ocultaEnPrelanzamiento, SEO_PRELANZAMIENTO } from '../lib/prelanzamiento.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_SPA = path.join(HERE, '..', 'sitio-spa', 'index.html');
+
+// Base caída (caída breve del VPS o de Postgres): las páginas públicas salen con 503 y este Retry-After (segundos). También
+// lo usa /sitemap.xml en server.js.
+export const REINTENTAR_SEG = 300;
 
 // Primera palabra de cada sección del SPA (es / en / pt). El chat no existe en el lanzamiento.
 const WORDS = new Set([
@@ -189,9 +199,11 @@ export function createSpaSitioRouter({ config = {}, log = () => {}, pool = null,
       else ok = await esPais(segs[0]);
       if (!ok) return next();
       // Home provisoria (lib/prelanzamiento.js): lugares, perfiles, Cerca, Swipe, Shorts, Stars, favoritos, links y el
-      // registro de interesados van a la portada en el mismo idioma (302, sin caché: al apagarla vuelven solos)
-      const pre = await prelanzamientoEn(pool);
-      if (pre && ocultaEnPrelanzamiento(segs)) { res.set('Cache-Control', 'no-store'); return res.redirect(302, idioma === 'es' ? '/' : `/${idioma}/`); }
+      // registro de interesados van a la portada en el mismo idioma (302, sin caché: al apagarla vuelven solos).
+      // Con la base caída `pre` es solo el valor por defecto: no se redirige a nadie (sería adivinar) y más abajo sale el 503.
+      const { activo: pre, caida: sinBase, error: errorBase } = await prelanzamientoLeer(pool);
+      if (sinBase) log('seo: la base no responde (' + errorBase.message + ')');
+      if (pre && !sinBase && ocultaEnPrelanzamiento(segs)) { res.set('Cache-Control', 'no-store'); return res.redirect(302, idioma === 'es' ? '/' : `/${idioma}/`); }
 
       const html = await leerSpa();
       if (html === null) {
@@ -199,18 +211,26 @@ export function createSpaSitioRouter({ config = {}, log = () => {}, pool = null,
         return next();
       }
       res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self), payment=(), usb=()');
-      if (segs.length && PRIVATE.has(segs[0])) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      const privada = segs.length > 0 && PRIVATE.has(segs[0]);
+      if (privada) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       // Vista previa del perfil de la acompañante (/panel/vista-previa) y Mi perfil (/panel/mi-perfil): sin ninguna caché
       // (los datos llegan aparte, de /api/cuenta/vista-previa, solo con su sesión)
       const cacheHtml = segs[0] === 'panel' && (segs[1] === 'vista-previa' || segs[1] === 'mi-perfil') ? 'no-store' : 'no-cache';
       if (spa.pq) {
         // Cáscara chica, siempre revalidada (no-cache + ETag → 304), comprimida; con el <head> de esa página
         const headers = { 'Content-Security-Policy': cspSitio(null, mediaOrigin, mapaOrig), 'Cache-Control': cacheHtml, 'Content-Type': 'text/html; charset=utf-8' };
-        let m = seo ? await seo.meta(p).catch((e) => { log('seo: ' + e.message); return null; }) : null;
+        // m = null: sin etiquetas propias. Es el SEO sin configurar (seo.meta devuelve null: cáscara tal cual, 200) o la base
+        // caída (la lectura de ajustes de arriba o seo.meta fallaron: 503 más abajo, salvo en las secciones privadas)
+        let m = null; let caida = sinBase;
+        if (seo && !sinBase) { try { m = await seo.meta(p); } catch (e) { caida = true; log('seo: ' + e.message); } }
         // Home provisoria: <html data-prelanzamiento> desde la cáscara, así la ventana de +18 no aparece ni antes de que
         // llegue /api/sitio/estado (agegate.js y gateTemprano en prod-sitio.js lo miran)
         const marcar = (t) => (pre ? t.replace(/<html\b/i, '<html data-prelanzamiento') : t);
-        if (!m) return enviar(req, res, pre ? paquetePagina(marcar((otroIdioma ? spa.pqI18n : spa.pq).buf.toString('utf8'))) : (otroIdioma ? spa.pqI18n : spa.pq), headers);
+        if (!m) {
+          const cascara = pre ? paquetePagina(marcar((otroIdioma ? spa.pqI18n : spa.pq).buf.toString('utf8'))) : (otroIdioma ? spa.pqI18n : spa.pq);
+          if (caida && !privada) return enviar(req, res, cascara, { ...headers, 'Cache-Control': 'no-store', 'Retry-After': String(REINTENTAR_SEG) }, 503);
+          return enviar(req, res, cascara, headers);
+        }
         // Portada provisoria: título y descripción propios, indexable
         if (pre && !segs.length && m.status === 200) m = { ...m, ...(SEO_PRELANZAMIENTO[m.lang] || SEO_PRELANZAMIENTO.es), robots: 'index,follow' };
         // Dirección vieja de lugar + actividad: 301 a la página del lugar (las actividades ya no se muestran)
@@ -224,8 +244,11 @@ export function createSpaSitioRouter({ config = {}, log = () => {}, pool = null,
       res.type('html');
       let out = html.replace(/<script\b/gi, `<script nonce="${nonce}"`);
       if (pre) out = out.replace(/<html\b/i, '<html data-prelanzamiento');
-      if (req.method === 'HEAD') { res.setHeader('Content-Length', Buffer.byteLength(out)); return res.status(200).end(); }
-      return res.status(200).send(out);
+      // Base caída: 503 con la misma cáscara (sin etiquetas propias: esta cáscara vieja nunca las tuvo)
+      const status = sinBase && !privada ? 503 : 200;
+      if (status === 503) { res.setHeader('Cache-Control', 'no-store'); res.setHeader('Retry-After', String(REINTENTAR_SEG)); }
+      if (req.method === 'HEAD') { res.setHeader('Content-Length', Buffer.byteLength(out)); return res.status(status).end(); }
+      return res.status(status).send(out);
     } catch (e) { return next(e); }
   });
   // Mapa del sitio con los datos reales (lo sirve server.js en /sitemap.xml; extras = páginas legales ya armadas)

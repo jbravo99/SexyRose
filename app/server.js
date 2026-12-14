@@ -32,7 +32,7 @@ import { createCuentaPlanesRouter } from './routes/cuenta-planes.js';
 import { createAdminCreditosRouter } from './routes/admin-creditos.js';
 import { createCotizacion } from './lib/cotizacion.js';
 import { createAdminCotizacionRouter } from './routes/admin-cotizacion.js';
-import { createSpaSitioRouter, archivoSpaSitio } from './routes/spa-sitio.js';
+import { createSpaSitioRouter, archivoSpaSitio, REINTENTAR_SEG } from './routes/spa-sitio.js';
 import { createDemoSitioRouter } from './routes/demo-sitio.js';
 // ---- fin Fase 1 (agente B): imports ----
 import { createAdminTextosSitioRouter } from './routes/admin-textos-sitio.js';
@@ -64,7 +64,7 @@ import { createClienteRouter } from './routes/cliente.js';
 import { createCuentaSolicitudesRouter } from './routes/cuenta-solicitudes.js';
 import { crearIpCliente, crearCfAccess } from './lib/seguridad.js';
 // Home provisoria (pre-lanzamiento): Admin → Ajustes
-import { configurarPrelanzamiento, prelanzamientoEn } from './lib/prelanzamiento.js';
+import { configurarPrelanzamiento, prelanzamientoEn, prelanzamientoLeer } from './lib/prelanzamiento.js';
 export { escapeHtml };
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -602,20 +602,34 @@ export function createApp(config) {
   const SITEMAP_PAGES = [['', 'index.html'], ['terminos', 'terminos.html'], ['privacidad', 'privacidad.html'],
     ['contenido', 'contenido.html'], ['trata', 'trata.html'], ['denunciar', 'denunciar.html']];
   let spaSitio = null; // routes/spa-sitio.js (se crea más abajo): con datos reales arma el mapa completo
+  // Base caída: 503 + Retry-After y sin caché. Un mapa parcial (solo la portada y las páginas legales) le diría a Google que
+  // el resto del sitio ya no está, y quedaría en la caché de Cloudflare; con el 503 vuelve a pedirlo más tarde.
+  const sitemapCaido = (res, motivo) => {
+    log('sitemap: la base no responde (' + motivo + ')');
+    return res.status(503).set({ 'Retry-After': String(REINTENTAR_SEG), 'Cache-Control': 'no-store' })
+      .type('text/plain; charset=utf-8').send('El servicio no está disponible en este momento. Probá de nuevo en unos minutos.');
+  };
   app.get('/sitemap.xml', ah(async (req, res) => {
     const urls = [];
     for (const [route, file] of SITEMAP_PAGES) {
       if (await exists(file)) urls.push(`  <url><loc>${escapeXml(config.siteUrl + '/' + route)}</loc></url>`);
     }
     // Home provisoria: solo la portada (es/en/pt) y las páginas legales
-    if (state.dbReady && await prelanzamientoEn(pool)) {
+    const pre = state.dbReady ? await prelanzamientoLeer(pool) : null;
+    if (pre && pre.caida) return sitemapCaido(res, pre.error.message);
+    if (pre && pre.activo) {
       const home = { es: config.siteUrl + '/', en: config.siteUrl + '/en/', pt: config.siteUrl + '/pt/' };
       const alt = Object.entries(home).map(([l, u]) => `<xhtml:link rel="alternate" hreflang="${l}" href="${escapeXml(u)}"/>`).join('') + `<xhtml:link rel="alternate" hreflang="x-default" href="${escapeXml(home.es)}"/>`;
       const filas = Object.values(home).map((u) => `  <url><loc>${escapeXml(u)}</loc>${alt}</url>`).concat(urls.slice(1));
       return res.type('application/xml; charset=utf-8').set('Cache-Control', 'public, max-age=600')
         .send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${filas.join('\n')}\n</urlset>\n`);
     }
-    const completo = spaSitio && spaSitio.sitemap ? await spaSitio.sitemap(urls.slice(1)).catch((e) => { log('sitemap: ' + e.message); return null; }) : null;
+    // sitemap() devuelve null si el SEO no está configurado (sin seo-datos.json: queda el mapa de las páginas legales) y
+    // rechaza si la base falla
+    let completo = null;
+    if (spaSitio && spaSitio.sitemap) {
+      try { completo = await spaSitio.sitemap(urls.slice(1)); } catch (e) { return sitemapCaido(res, e.message); }
+    }
     if (completo) return res.type('application/xml; charset=utf-8').set('Cache-Control', 'public, max-age=600').send(completo);
     res.type('application/xml; charset=utf-8').set('Cache-Control', 'public, max-age=3600')
       .send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>\n`);

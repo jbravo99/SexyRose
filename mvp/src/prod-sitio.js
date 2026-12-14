@@ -490,6 +490,15 @@
     if (HH.ui.city) HH.ui.city = HH.placeName(HH.ui.city);
     if (HH.ui.swipeFilters && HH.ui.swipeFilters.city) HH.ui.swipeFilters.city = HH.placeName(HH.ui.swipeFilters.city);
   }
+  // ¿Llegó bien el estado del sitio? seo.js lo mira antes de dar un lugar o un perfil por inexistente (noindex + 404). Si
+  // /api/sitio/estado falló (sin conexión, 403, 5xx, tiempo agotado) o vino vacío (una página de error con 200 da {}), esos
+  // lugares y perfiles no faltan porque no existan: el <head> queda como lo mandó el servidor. Con la home provisoria el
+  // estado viene sin lugares a propósito (ajustes.prelanzamiento) y vale. Mientras el estado carga HH.db es null y no se dibuja.
+  HH.seoDatosOk = () => {
+    const e = S.estado;
+    if (S.estadoErr || !e || !Array.isArray(e.ubicaciones) || !Array.isArray(e.perfiles)) return false;
+    return e.ubicaciones.length > 0 || !!(e.ajustes && e.ajustes.prelanzamiento === true);
+  };
   // Pista local de que hay sesión (la cookie es HttpOnly): evita pedir /cuenta/yo a cada visitante
   const HINT = 'sr_sesion_hint';
   const hint = (v) => { try { if (v) localStorage.setItem(HINT, '1'); else localStorage.removeItem(HINT); } catch (e) { /* */ } };
