@@ -298,11 +298,12 @@ export function createPlanes({ pool, sendMail = null, log = () => {}, siteUrl = 
   }
 
   // Stars vigentes en una provincia (por la provincia actual del perfil). excluir: cuenta que no cuenta (renovación).
+  // Las cuentas de prueba (perfiles.prueba, 14/12/2026, pedido de Juan) no ocupan lugar: el público no las ve.
   async function cupoStar(provincia, { excluir = null, db = pool } = {}) {
     if (!provincia) return { provincia: null, ocupadas: 0, libres: 0, total: CUPO_STAR };
     const { rows } = await db.query(
       `SELECT count(DISTINCT s.cuenta_id)::int AS n FROM suscripciones s JOIN perfiles p ON p.cuenta_id = s.cuenta_id
-       WHERE s.plan = 'S' AND s.estado = 'activa' AND s.desde <= now() AND s.hasta > now()
+       WHERE s.plan = 'S' AND s.estado = 'activa' AND s.desde <= now() AND s.hasta > now() AND NOT p.prueba
          AND lower(btrim(p.datos->>'provincia')) = lower(btrim($1)) AND ($2::uuid IS NULL OR s.cuenta_id <> $2::uuid)`,
       [provincia, excluir]);
     const ocupadas = rows[0].n;

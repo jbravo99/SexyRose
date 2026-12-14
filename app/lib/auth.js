@@ -102,6 +102,15 @@ export function createAuth({ pool, config }) {
     return typeof t === 'string' && /^[A-Za-z0-9_-]{20,100}$/.test(t) ? t : null;
   };
 
+  // Cambia la sesión de acompañante de este navegador por una nueva de `cuentaId`: borra la fila de la sesión que traía
+  // la cookie (si traía alguna) y crea una normal. La usa el admin en "Entrar a su panel" de las cuentas de prueba
+  // (14/12/2026, pedido de Juan): reemplaza cualquier sesión de acompañante que ese navegador tuviera abierta.
+  const reemplazarSesion = async (req, res, cuentaId) => {
+    const t = tokenDeReq(req);
+    if (t) await pool.query('DELETE FROM sesiones WHERE token_hash = $1', [sha256(t)]);
+    return crearSesion(res, cuentaId, req);
+  };
+
   const cerrarSesion = async (req, res) => {
     const t = tokenDeReq(req);
     if (t) await pool.query('DELETE FROM sesiones WHERE token_hash = $1', [sha256(t)]);
@@ -161,5 +170,5 @@ export function createAuth({ pool, config }) {
     next();
   };
 
-  return { crearSesion, cerrarSesion, cerrarOtrasSesiones, cuentaDeReq, requireCuenta, requireActiva, guardMutacion, cookieSecure: secure };
+  return { crearSesion, reemplazarSesion, cerrarSesion, cerrarOtrasSesiones, cuentaDeReq, requireCuenta, requireActiva, guardMutacion, cookieSecure: secure };
 }

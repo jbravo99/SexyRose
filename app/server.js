@@ -8,7 +8,7 @@ import express from 'express';
 import pg from 'pg';
 import { COMUN_PAGE, MAX_VALOR, TEXT_PAGES, aplicarTextos, escapeHtml, extraerBloques, limpiarValor } from './textos.js';
 import { createAuth, sameOrigin as mismoOrigen } from './lib/auth.js';
-import { configurarMail, emailBasico, sendMail as enviarMail } from './lib/mail.js';
+import { configurarMail, emailBasico, esEmailInvalido, sendMail as enviarMail } from './lib/mail.js';
 import { invalidarCatalogos } from './lib/catalogos.js';
 import * as storage from './lib/storage.js';
 import { createCuentaRouter } from './routes/cuenta.js';
@@ -501,7 +501,8 @@ export function createApp(config) {
   const modoPrueba = createModoPrueba({ secreto: adminEnabled ? `${config.adminPassword}\n${config.secretsKey || ''}` : '', secure: auth.cookieSecure });
   // Planes y cobros (lib/planes.js): UNA instancia por app, compartida por cuenta, sitio y admin.
   // Los emails de planes y del admin salen con el mismo formato que los de la cuenta (emailBasico).
-  const sendMailBase = config.sendMail || enviarMail;
+  // Las cuentas de prueba del admin tienen un email .invalid (14/12/2026, pedido de Juan): nada sale hacia ellas, tampoco con un sendMail inyectado.
+  const sendMailBase = (m) => (esEmailInvalido(m && m.to) ? Promise.resolve({ ok: false, omitido: true }) : (config.sendMail || enviarMail)(m));
   const sendMailPlanes = (m) => {
     const parrafos = String(m.text || '').split(/\n{2,}/).map((x) => x.trim()).filter((x) => x && !/^(SexyRose|Hola:?)$/.test(x));
     return sendMailBase({ ...m, html: emailBasico({ titulo: m.subject || 'SexyRose', parrafos }).html });
@@ -1177,7 +1178,7 @@ ${partes.join('\n') || '<p class="muted">No hay textos modificados en esta pági
   // Selfie y documento: se recomprimen al decidir y se borran a los 3 meses de la decisión.
   const retencionVerif = createRetencionVerif({ pool, storage, log });
   ctx.retencionVerif = retencionVerif;
-  const fase1Admin = createAdminFase1Router({ pool, planes, privado, apiPost, adminUser: config.adminUser || 'admin', log, retencionVerif, historias, georef, avisos, modoPrueba });
+  const fase1Admin = createAdminFase1Router({ pool, planes, privado, apiPost, adminUser: config.adminUser || 'admin', log, retencionVerif, historias, georef, avisos, modoPrueba, auth });
   admin.use('/api', fase1Admin.router);
   // Planes v2: créditos, pedidos de créditos, vencimientos, pausadas por saldo y Destacados.
   const creditosAdmin = createAdminCreditosRouter({ pool, planes, privado, apiPost, adminUser: config.adminUser || 'admin', log });

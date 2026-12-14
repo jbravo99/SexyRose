@@ -38,7 +38,20 @@ export const mailActivo = () => Boolean(cfg.apiKey);
 
 const LINK_RE = /https?:\/\/[^\s"'<>]+/g;
 
+// ¿Es una dirección del dominio reservado ".invalid" (RFC 2606)? Las usan las cuentas de prueba que crea el admin
+// (prueba-<uuid>@prueba.invalid; 14/12/2026, pedido de Juan): no tienen un email real y nunca pueden recibir nada.
+// sendMail las descarta sin intentar enviarlas, así ningún aviso (planes, créditos, cuenta, admin) sale hacia ellas.
+export function esEmailInvalido(to) {
+  const s = String(to ?? '').trim().toLowerCase();
+  const dir = (s.match(/<([^<>]*)>\s*$/) || [null, s])[1].trim();
+  return dir.endsWith('.invalid');
+}
+
 export async function sendMail({ to, subject, text, html }) {
+  if (esEmailInvalido(to)) {
+    cfg.log(`[mail] (dirección .invalid de una cuenta de prueba, no se envía) asunto="${subject}"`);
+    return { ok: false, omitido: true };
+  }
   const registro = { to, subject, text, html, links: String(text || '').match(LINK_RE) || [], fecha: new Date().toISOString() };
   mailsEnviados.push(registro);
   if (mailsEnviados.length > 50) mailsEnviados.shift();

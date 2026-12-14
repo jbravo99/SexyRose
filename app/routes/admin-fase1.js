@@ -4,6 +4,7 @@
 //   ...y en GET /api/resumen: Object.assign(respuesta, await fase1Admin.contadores())
 // Mismo Basic Auth (lo aplica el router admin). Los POST/PUT/DELETE usan apiPost de Fase 0
 // (JSON + X-SR-Admin: 1 + mismo origen). Errores: { error } en castellano.
+import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { normalizar as normalizarCotizacion } from '../lib/cotizacion.js';
 import { PLAN_NOMBRE, PLANES_PAGOS, CUPO_STAR, PlanError, validarPrecios, mezclarPrecios, validarDestacado, mezclarDestacado, pedidoJson, suscripcionJson } from '../lib/planes.js';
@@ -12,8 +13,9 @@ import {
   CONTACTO_DEFAULT, COTIZACION_DEFAULT, COMISION_DEFAULT, MENSAJES_DEFAULT, montoJson,
 } from '../lib/creditos.js';
 import { CLAVE_PRELANZAMIENTO, prelanzamientoActivo, prelanzamientoEn, validarPrelanzamiento } from '../lib/prelanzamiento.js';
-import { normalizarWhatsapp, PERFIL_PUBLICO_SQL } from '../lib/perfiles.js';
-import { emailBasico, plantillas, sendMail, urlSitio } from '../lib/mail.js';
+import { normalizarWhatsapp, validarDatos, PERFIL_PUBLICO_SQL } from '../lib/perfiles.js';
+import { cargarCatalogos } from '../lib/catalogos.js';
+import { emailBasico, esEmailInvalido, plantillas, sendMail, urlSitio } from '../lib/mail.js';
 import { sha256, tokenAleatorio } from '../lib/auth.js';
 // Mismo formato de email que el registro (routes/cuenta.js)
 const EMAIL_RE = /^[^\s@<>()[\]",;:\\]+@[^\s@<>()[\]",;:\\]+\.[^\s@<>()[\]",;:\\]{2,}$/;
@@ -40,7 +42,7 @@ const bool = (v, def) => (typeof v === 'boolean' ? v : def);
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; this.expose = true; } }
 const he = (s, m) => new HttpError(s, m);
 
-export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUser = 'admin', log = () => {}, retencionVerif = null, historias = null, georef = null, avisos = null, modoPrueba = null }) {
+export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUser = 'admin', log = () => {}, retencionVerif = null, historias = null, georef = null, avisos = null, modoPrueba = null, auth = null }) {
   const av = avisos || createAvisosCuenta({ pool, log });
   const r = express.Router();
   r.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
@@ -73,7 +75,7 @@ export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUs
     const efect = await planes.planesEfectivos(rows.map((x) => x.id));
     res.json({
       items: rows.map((x) => ({
-        cuentaId: x.id, email: x.email, emailVerificado: Boolean(x.email_verificado), cuentaEstado: x.cuenta_estado,
+        cuentaId: x.id, email: x.email, sinEmail: esEmailInvalido(x.email), emailVerificado: Boolean(x.email_verificado), cuentaEstado: x.cuenta_estado,
         slug: x.slug, displayName: (x.datos && x.datos.displayName) || '', ciudad: (x.datos && x.datos.ciudad) || '',
         provincia: (x.datos && x.datos.provincia) || '', estado: x.estado, verificacion: x.verificacion, oculto: x.oculto, prueba: x.prueba,
         // Para los mensajes del admin (26/11/2026): WhatsApp y Telegram de su perfil
@@ -101,7 +103,7 @@ export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUs
       planes.resumenPlan(id),
     ]);
     res.json({
-      cuenta: { id: x.id, email: x.email, emailVerificado: x.email_verificado, estado: x.cuenta_estado, creado: x.creado, ultimoLogin: x.ultimo_login, aceptoTerminos: x.acepto_terminos, mayorEdadDeclarada: x.mayor_edad_declarada, nombreCompleto: x.nombre_completo || null },
+      cuenta: { id: x.id, email: x.email, sinEmail: esEmailInvalido(x.email), emailVerificado: x.email_verificado, estado: x.cuenta_estado, creado: x.creado, ultimoLogin: x.ultimo_login, aceptoTerminos: x.acepto_terminos, mayorEdadDeclarada: x.mayor_edad_declarada, nombreCompleto: x.nombre_completo || null },
       perfil: { slug: x.slug, datos: x.datos || {}, estado: x.estado, motivoRechazo: x.motivo_rechazo, verificacion: x.verificacion, oculto: x.oculto, prueba: x.prueba, creado: x.p_creado, actualizado: x.actualizado, publicadoEn: x.publicado_en },
       fotos: fotos.rows.map((f) => ({ id: f.id, orden: f.orden, url: f.url, urlMini: f.url_mini, ancho: f.ancho, alto: f.alto, creado: f.creado })),
       verificaciones: verifs.rows.map((v) => ({ id: v.id, estado: v.estado, motivo: v.motivo, creado: v.creado, revisado: v.revisado, revisadoPor: v.revisado_por, tieneSelfie: v.s, tieneDocumento: v.d, tieneDorso: v.o, formato: Number(v.formato) || 1, consentimiento: v.consentimiento_at, archivosBorrados: v.archivos_borrados, nombreCompleto: v.nombre_completo || null, manual: !!v.manual })),
@@ -298,6 +300,87 @@ export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUs
     res.json({ ok: true, url: '/', vence });
   }));
 
+  /* Crear acompañante de prueba (14/12/2026, pedido de Juan: "es una estupidez que tenga que registrarme, no tiene sentido,
+     solo un usuario de prueba sin email ni nada"). Un clic y queda una cuenta lista para probar todo, sin registro ni email:
+       - Identidad interna: email prueba-<id>@prueba.invalid (".invalid" es un dominio reservado que no existe: nunca recibe
+         nada, y sendMail descarta esas direcciones, lib/mail.js) y una contraseña con formato inválido, que verifyPassword
+         nunca da por buena: no hay forma de entrar por /ingresar. Se entra desde su ficha con "Entrar a su panel".
+       - Nace lista: cuenta activa con el email ya confirmado, verificación de identidad aprobada (manual, sin archivos),
+         perfil publicado y plan Star sin vencimiento (100 años; se inserta directo porque asignarManual limita los días,
+         avisa por email y notificación, y cuenta contra el cupo Star de la provincia). Marcada "prueba": para el público no
+         existe (ver /acompanantes/:id/prueba) y no ocupa un lugar Star de verdad.
+       - No pasa por el registro ni por la revisión: no manda ningún email, no avisa a Telegram y no suma a los registros ni a
+         los contadores del admin. Sin fotos, WhatsApp ni Telegram: el sitio la muestra igual (avatar, sin botones de contacto) y
+         no se confunde con el teléfono de nadie (el asistente reconoce a las cuentas por su WhatsApp).
+       - Se llama "Prueba 1", "Prueba 2"… (el que sigue). Capital Federal si está activa; si no, la primera ciudad activa. */
+  const PRUEBA_NACIMIENTO = '1995-06-15';
+  r.post('/acompanantes/crear-prueba', apiPost, ah(async (req, res) => {
+    const cat = await cargarCatalogos(pool);
+    let ciudad = null;
+    for (const lugar of ['ciudad-de-buenos-aires', ...cat.ubicaciones.filter((u) => u.tipo === 'ciudad').map((u) => u.id)]) {
+      if (!validarDatos({ ciudad: lugar }, {}, cat).error) { ciudad = lugar; break; }
+    }
+    if (!ciudad) throw he(409, 'No hay ningún lugar activo para ubicar a la acompañante de prueba: revisá Ajustes → Lugares.');
+    const id = randomUUID();
+    const client = await pool.connect();
+    let out;
+    try {
+      await client.query('BEGIN');
+      // De a una: el número del nombre y el slug salen de lo que ya existe
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('sexyrose-crear-prueba'))");
+      const { rows: [{ n }] } = await client.query(
+        "SELECT COALESCE(max(substring(datos->>'displayName' from '^Prueba ([0-9]{1,6})$')::int), 0) + 1 AS n FROM perfiles");
+      const displayName = `Prueba ${n}`;
+      const v = validarDatos({ displayName, fechaNacimiento: PRUEBA_NACIMIENTO, genero: 'mujer', tipo: 'acompanante', ciudad }, {}, cat);
+      if (v.error) throw he(500, `No se pudo armar el perfil de prueba: ${v.error}`);
+      let slug = `prueba-${n}`;
+      for (let i = 2; (await client.query('SELECT 1 FROM perfiles WHERE slug = $1', [slug])).rowCount; i++) slug = `prueba-${n}-${i}`;
+      await client.query(
+        `INSERT INTO cuentas (id, email, pass_hash, email_verificado, estado, acepto_terminos, mayor_edad_declarada, guia_vista)
+         VALUES ($1, $2, $3, now(), 'activa', now(), true, now())`,
+        [id, `prueba-${id}@prueba.invalid`, '!' + tokenAleatorio(32)]);
+      await client.query(
+        `INSERT INTO perfiles (cuenta_id, slug, datos, estado, verificacion, prueba, publicado_en)
+         VALUES ($1, $2, $3, 'publicado', 'verificada', true, now())`, [id, slug, v.datos]);
+      await client.query(
+        `INSERT INTO verificaciones (cuenta_id, estado, manual, formato, revisado, revisado_por)
+         VALUES ($1, 'aprobada', true, 2, now(), $2)`, [id, adminUser]);
+      await client.query(
+        `INSERT INTO suscripciones (cuenta_id, plan, periodo, desde, hasta, estado, nota, origen)
+         VALUES ($1, 'S', 'manual', now() - interval '1 minute', now() + interval '100 years', 'activa', $2, 'manual')`,
+        [id, `Cuenta de prueba: Star sin vencimiento · asignado por ${adminUser}`]);
+      await client.query('COMMIT');
+      out = { cuentaId: id, slug, displayName };
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+    invalidar();
+    log('admin: acompañante de prueba creada', id, `(${out.displayName})`, 'por', adminUser);
+    res.status(201).json({ ok: true, ...out });
+  }));
+
+  /* Entrar a su panel (14/12/2026, pedido de Juan): botón de la ficha de una acompañante de prueba. Abre en el navegador del
+     admin una sesión normal de acompañante (cookie sr_sesion, lib/auth.js) de esa cuenta, sin contraseña, y devuelve la
+     dirección del panel para abrirlo en otra pestaña. Como el admin y el sitio comparten origen, la cookie llega al panel.
+     Reemplaza cualquier sesión de acompañante que ese navegador tuviera abierta (cierra la anterior). Mismas defensas que el
+     resto de las acciones del admin (usuario y contraseña del admin, JSON, cabecera del panel y mismo origen) y solo
+     sirve para cuentas marcadas como de prueba: nunca abre la sesión de una acompañante real. Queda en el log. */
+  r.post('/acompanantes/:id/entrar-panel', apiPost, ah(async (req, res) => {
+    const id = uuid(req);
+    if (!auth) throw he(503, 'No se puede entrar al panel de la cuenta de prueba en este servidor.');
+    const { rows } = await pool.query('SELECT p.prueba, c.estado FROM cuentas c JOIN perfiles p ON p.cuenta_id = c.id WHERE c.id = $1', [id]);
+    if (!rows[0]) throw he(404, 'Acompañante no encontrada.');
+    if (!rows[0].prueba) throw he(409, 'Esta acompañante no está marcada como de prueba.');
+    if (rows[0].estado === 'baja') throw he(409, 'Esta cuenta está dada de baja: no se puede entrar a su panel.');
+    await auth.reemplazarSesion(req, res, id);
+    await pool.query('UPDATE cuentas SET ultimo_login = now() WHERE id = $1', [id]);
+    log('admin: sesión del panel abierta como cuenta de prueba', id, 'por', adminUser);
+    res.json({ ok: true, url: '/panel' });
+  }));
+
   // Borrar una historia (foto o video): fila + archivos. Sin aviso a la acompañante.
   r.delete('/acompanantes/:id/historias/:hid', apiPost, ah(async (req, res) => {
     const id = uuid(req);
@@ -457,7 +540,7 @@ export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUs
         `SELECT DISTINCT ON (s.cuenta_id) s.cuenta_id, max(s.hasta) OVER (PARTITION BY s.cuenta_id) AS hasta,
                 p.slug, p.datos->>'displayName' AS display_name, btrim(p.datos->>'provincia') AS provincia
          FROM suscripciones s JOIN perfiles p ON p.cuenta_id = s.cuenta_id
-         WHERE s.plan = 'S' AND s.estado = 'activa' AND s.desde <= now() AND s.hasta > now()`),
+         WHERE s.plan = 'S' AND s.estado = 'activa' AND s.desde <= now() AND s.hasta > now() AND NOT p.prueba`),
     ]);
     const mapa = new Map();
     const clave = (n) => String(n || '').trim().toLowerCase();
@@ -717,8 +800,9 @@ export function createAdminFase1Router({ pool, planes, privado, apiPost, adminUs
 
   async function contadores() {
     const [a, v, p] = await Promise.all([
-      pool.query("SELECT count(*)::int AS total, count(*) FILTER (WHERE estado = 'en_revision')::int AS en_revision, count(*) FILTER (WHERE estado = 'publicado')::int AS publicadas FROM perfiles"),
-      pool.query("SELECT count(*)::int AS n FROM perfiles WHERE verificacion = 'pendiente'"),
+      // Sin las cuentas de prueba (Admin → Acompañantes → Crear acompañante de prueba): no son acompañantes de verdad
+      pool.query("SELECT count(*)::int AS total, count(*) FILTER (WHERE estado = 'en_revision')::int AS en_revision, count(*) FILTER (WHERE estado = 'publicado')::int AS publicadas FROM perfiles WHERE NOT prueba"),
+      pool.query("SELECT count(*)::int AS n FROM perfiles WHERE verificacion = 'pendiente' AND NOT prueba"),
       pool.query("SELECT count(*) FILTER (WHERE estado = 'pendiente')::int AS pendientes, count(*) FILTER (WHERE estado = 'informado')::int AS informados FROM pedidos"),
     ]);
     return {

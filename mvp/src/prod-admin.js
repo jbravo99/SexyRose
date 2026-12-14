@@ -506,7 +506,8 @@
     const all = (S.ac && S.ac.items) || [];
     const items = all.filter(acMatch);
     if (!items.length) return `<div class="card"><div class="empty">${icon('users')}<h4>${all.length ? 'Sin resultados' : 'Todavía no hay acompañantes'}</h4><p class="small">${all.length ? 'Probá con otro filtro o búsqueda.' : 'Cuando una acompañante cree su cuenta en el sitio, aparece acá.'}</p></div></div>`;
-    const mail = (r) => `<span class="pa-contact">${esc(r.email)}</span> ${r.emailVerificado ? `<span class="pa-ok" title="Email confirmado">${icon('checkCircle')}</span>` : '<span class="tiny muted">(sin confirmar)</span>'}${ncLinea(r)}`;
+    // Una cuenta de prueba creada desde el admin no tiene email (r.sinEmail: la dirección interna no se muestra)
+    const mail = (r) => `${r.sinEmail ? '<span class="muted" title="Cuenta de prueba: no tiene email">Sin email</span>' : `<span class="pa-contact">${esc(r.email)}</span> ${r.emailVerificado ? `<span class="pa-ok" title="Email confirmado">${icon('checkCircle')}</span>` : '<span class="tiny muted">(sin confirmar)</span>'}`}${ncLinea(r)}`;
     // Nombre completo (interno): el aprobado, o el del último envío todavía sin verificar
     const ncLinea = (r) => (r.nombreCompleto ? `<div class="tiny muted ellipsis" style="max-width:240px" title="Nombre completo${r.nombreCompletoVerificado ? ' (verificado)' : ' (sin verificar)'}"><span data-noi18n>${esc(r.nombreCompleto)}</span>${r.nombreCompletoVerificado ? '' : ' · sin verificar'}</div>` : '');
     const table = `<div class="table-wrap pa-table"><table class="table"><thead><tr><th></th><th>Nombre</th><th>Ubicación</th><th>Plan</th><th>Estado</th><th>Verificación</th><th>Email</th><th>Alta</th></tr></thead><tbody>
@@ -515,7 +516,7 @@
     const cards = `<div class="pa-cards">${items.map((r) => `<a class="card stack pa-accard" style="gap:8px" href="#admin.acompanantes.${esc(r.cuentaId)}" data-go="#admin.acompanantes.${esc(r.cuentaId)}">
         <div class="row nowrap" style="gap:10px">${thumb(r.fotoPrincipal, r.displayName, 52)}<div class="grow" style="min-width:0"><div class="row between nowrap" style="gap:6px"><strong class="ellipsis" data-noi18n>${esc(r.displayName || 'Sin nombre')}</strong>${planBadge(r.plan)}</div><div class="small muted ellipsis">${esc(lugar(r.ciudad, r.provincia)) || 'Sin ubicación'}</div></div></div>
         <div class="row" style="gap:6px">${badge(ESTADO_PERFIL[r.estado], r.estado)}${badge(VERIF[r.verificacion], r.verificacion)}${r.oculto ? '<span class="badge neutral">Oculta</span>' : ''}${r.prueba ? '<span class="badge warn">Prueba</span>' : ''}</div>
-        <div class="tiny muted ellipsis">${esc(r.email)}${r.emailVerificado ? ' · email confirmado' : ' · email sin confirmar'} · alta ${dia(r.creado)}</div>${ncLinea(r)}
+        <div class="tiny muted ellipsis">${r.sinEmail ? 'Sin email (cuenta de prueba)' : `${esc(r.email)}${r.emailVerificado ? ' · email confirmado' : ' · email sin confirmar'}`} · alta ${dia(r.creado)}</div>${ncLinea(r)}
       </a>`).join('')}</div>`;
     return table + cards;
   }
@@ -534,7 +535,9 @@
         <div id="prodAcRows">${acRows()}</div>`;
     }
     const difusion = S.ac && (S.ac.items || []).length ? `<button type="button" class="btn secondary sm" data-action="acDifusion">${icon('send')} Difusión</button>` : '';
-    return layout('acompanantes', `${head('Acompañantes', `<div class="row" style="gap:8px">${difusion}${actualizar('ac')}</div>`, S.ac ? `${(S.ac.items || []).length} ${HH.plural((S.ac.items || []).length, 'cuenta', 'cuentas')} · las que esperan revisión van primero` : 'Cuentas creadas en el sitio')}<div class="stack" style="gap:14px">${body}</div>`);
+    // 14/12/2026, pedido de Juan: una cuenta de prueba al instante, sin registrarse ni email (POST /acompanantes/crear-prueba)
+    const crearPrueba = `<button type="button" class="btn sm" data-action="prodAcCrearPrueba">${icon('plus')} Crear acompañante de prueba</button>`;
+    return layout('acompanantes', `${head('Acompañantes', `<div class="row" style="gap:8px">${crearPrueba}${difusion}${actualizar('ac')}</div>`, S.ac ? `${(S.ac.items || []).length} ${HH.plural((S.ac.items || []).length, 'cuenta', 'cuentas')} · las que esperan revisión van primero` : 'Cuentas creadas en el sitio')}<div class="stack" style="gap:14px">${body}</div>`);
   }
 
   /* ---------- Mensajes a las acompañantes (26/11/2026, Juan: "que carguen fotos, revisen datos, etc.") ----------
@@ -553,7 +556,7 @@
       <div class="pa-env-m" role="menu">
         <button type="button" role="menuitem" class="btn ghost sm" data-action="acMsgCanal" data-canal="whatsapp" ${attrs}${d.whatsapp ? '' : ' disabled title="No tiene WhatsApp"'}>${icon('whatsapp')} WhatsApp</button>
         <button type="button" role="menuitem" class="btn ghost sm" data-action="acMsgCanal" data-canal="telegram" ${attrs}${d.telegram ? '' : ' disabled title="No tiene Telegram"'}>${icon('send')} Telegram</button>
-        <button type="button" role="menuitem" class="btn ghost sm" data-action="acMsgCanal" data-canal="email" ${attrs}>${icon('mail')} Email</button>
+        <button type="button" role="menuitem" class="btn ghost sm" data-action="acMsgCanal" data-canal="email" ${attrs}${d.sinEmail ? ' disabled title="No tiene email"' : ''}>${icon('mail')} Email</button>
       </div></details>`;
   function msgCard(c, d) {
     if (!c || !c.id) return '';
@@ -561,7 +564,7 @@
         <div class="card-title">${icon('message')} Mensaje a <span data-noi18n>${esc(d.displayName || 'esta acompañante')}</span></div>
         <div class="field"><label for="acMsg" class="sr-only">Mensaje</label><textarea class="textarea" id="acMsg" rows="4" maxlength="3000" placeholder="Ej.: Hola, te falta cargar fotos para que tu perfil se vea completo."></textarea></div>
         <div class="row between" style="gap:8px;flex-wrap:wrap"><span class="tiny muted">WhatsApp y Telegram se abren para que lo mandes vos. El email sale solo, desde el sitio.</span>
-          ${menuEnviar(`data-id="${esc(c.id)}" data-wa="${esc(d.whatsapp || '')}" data-tg="${esc(d.telegram || '')}"`, d)}</div>
+          ${menuEnviar(`data-id="${esc(c.id)}" data-wa="${esc(d.whatsapp || '')}" data-tg="${esc(d.telegram || '')}"`, { ...d, sinEmail: c.sinEmail })}</div>
       </section>`;
   }
   // Difusión: el mismo mensaje a varias (las del filtro actual de la lista)
@@ -571,10 +574,10 @@
     const items = ((S.ac && S.ac.items) || []).filter(acMatch);
     const canal = S.difCanal; S.difAbiertos = S.difAbiertos || new Set();
     return items.map((r) => {
-      const tiene = canal === 'whatsapp' ? r.whatsapp : canal === 'telegram' ? r.telegram : r.email;
+      const tiene = canal === 'whatsapp' ? r.whatsapp : canal === 'telegram' ? r.telegram : r.email && !r.sinEmail;
       const abrir = canal === 'email' ? '' : `<button type="button" class="btn ${S.difAbiertos.has(canal + r.cuentaId) ? 'ghost' : 'secondary'} sm" data-action="difAbrir" data-id="${esc(r.cuentaId)}"${tiene ? '' : ' disabled'}>${S.difAbiertos.has(canal + r.cuentaId) ? `${icon('check')} Abierto` : 'Abrir'}</button>`;
       return `<label class="list-item small" style="gap:10px;align-items:center"><input type="checkbox" class="dif-chk" value="${esc(r.cuentaId)}"${tiene ? ' checked' : ' disabled'}>
-          <span class="grow" style="min-width:0"><strong data-noi18n>${esc(r.displayName || 'Sin nombre')}</strong> <span class="tiny muted">${esc(ESTADO_PERFIL_ADM[r.estado] || r.estado || '')}${tiene ? '' : canal === 'whatsapp' ? ' · sin WhatsApp' : ' · sin Telegram'}</span></span>${abrir}</label>`;
+          <span class="grow" style="min-width:0"><strong data-noi18n>${esc(r.displayName || 'Sin nombre')}</strong> <span class="tiny muted">${esc(ESTADO_PERFIL_ADM[r.estado] || r.estado || '')}${tiene ? '' : canal === 'whatsapp' ? ' · sin WhatsApp' : canal === 'telegram' ? ' · sin Telegram' : ' · sin email'}</span></span>${abrir}</label>`;
     }).join('') || '<p class="small muted">No hay acompañantes con el filtro actual.</p>';
   }
   function difCuerpo() {
@@ -683,6 +686,7 @@
           ${est !== 'publicado' && p.verificacion !== 'verificada' ? `<p class="tiny muted">${['sin_enviar', 'rechazada'].includes(p.verificacion) ? 'Todavía no está verificada: podés publicarlo igual. Se la pedís por email cuando quieras.' : 'Mandó la verificación y todavía no la revisaste: podés publicarlo igual.'}</p>` : ''}
           <div class="row between" style="gap:12px;flex-wrap:nowrap;border-top:1px solid var(--line);padding-top:12px"><div class="grow"><div style="font-weight:700;font-size:14px">Acompañante de prueba</div><div class="small muted">Para probar todas las funciones del sitio sin que el público la vea: no existe para nadie (ni en el sitio ni por link directo). Solo la ves vos, con «Ver el sitio en modo prueba». Sus ventas de contenido no suman a los totales.${p.prueba && est !== 'publicado' ? ' Para verla en el modo prueba tiene que estar publicada.' : ''}</div></div><button type="button" class="switch" role="switch" aria-checked="${!!p.prueba}" aria-label="Acompañante de prueba" data-action="prodAcPrueba" data-id="${esc(c.id)}"></button></div>
           ${p.prueba ? `<div class="stack" style="gap:6px"><div><button type="button" class="btn sm" data-action="prodAcModoPrueba" data-id="${esc(c.id)}">${icon('external')} Ver el sitio en modo prueba</button></div><p class="tiny muted">Prende el modo prueba en este navegador por 12 horas y abre el sitio en otra pestaña: ahí ves a las acompañantes de prueba y todo el sitio como si estuviera abierto, y podés comprar y pedir. Lo que hagas ahí no suma visitas ni clics. Se sale con «Salir» en la barra «Modo prueba» de arriba.</p></div>` : ''}
+          ${p.prueba ? `<div class="stack" style="gap:6px"><div><button type="button" class="btn sm" data-action="prodAcEntrarPanel" data-id="${esc(c.id)}" data-n="${esc(datos.displayName || '')}">${icon('user')} Entrar a su panel</button></div><p class="tiny muted">Abre el panel de esta acompañante en otra pestaña, ya con su sesión iniciada en este navegador: no hace falta contraseña. Si tenías abierta la sesión de otra acompañante en este navegador, se cierra y queda esta.</p></div>` : ''}
         </section>`;
       const fotos = d.fotos || [];
       const fotosCard = `<section class="card stack" style="gap:12px">
@@ -739,7 +743,8 @@
       const cuentaCard = `<section class="card stack" style="gap:10px">
           <div class="card-title">${icon('user')} Cuenta</div>
           <dl class="pa-dl">
-            <div><dt>Email</dt><dd><a href="mailto:${esc(c.email)}">${esc(c.email)}</a> ${c.emailVerificado ? `<span class="badge ok">Confirmado</span>` : '<span class="badge warn">Sin confirmar</span>'} <button type="button" class="btn ghost sm" data-action="prodAcEmail" data-id="${esc(c.id)}" data-email="${esc(c.email)}" data-ok="${c.emailVerificado ? '1' : ''}">${icon('edit')} Cambiar</button></dd></div>
+            ${c.sinEmail ? '<div><dt>Email</dt><dd><span class="muted">Sin email</span> <span class="tiny muted">Cuenta de prueba: no recibe emails ni tiene contraseña. Se entra con «Entrar a su panel».</span></dd></div>'
+              : `<div><dt>Email</dt><dd><a href="mailto:${esc(c.email)}">${esc(c.email)}</a> ${c.emailVerificado ? `<span class="badge ok">Confirmado</span>` : '<span class="badge warn">Sin confirmar</span>'} <button type="button" class="btn ghost sm" data-action="prodAcEmail" data-id="${esc(c.id)}" data-email="${esc(c.email)}" data-ok="${c.emailVerificado ? '1' : ''}">${icon('edit')} Cambiar</button></dd></div>`}
             <div><dt>Nombre completo</dt><dd>${c.nombreCompleto ? `<span data-noi18n>${esc(c.nombreCompleto)}</span> <span class="badge ok">Verificado</span>`
               : vLast && vLast.nombreCompleto ? `<span data-noi18n>${esc(vLast.nombreCompleto)}</span> <span class="badge warn">Sin verificar</span>` : '—'} <span class="tiny muted">No se publica.</span></dd></div>
             <div><dt>Estado de la cuenta</dt><dd>${esc(c.estado || '')}</dd></div>
@@ -757,7 +762,7 @@
     }
     const nombre = d && d.perfil && d.perfil.datos ? d.perfil.datos.displayName : '';
     const right = `<div class="row" style="gap:8px"><a class="btn ghost sm" href="#admin.acompanantes" data-go="#admin.acompanantes">${icon('arrowLeft')} Todas</a>${actualizar(k)}</div>`;
-    return layout('acompanantes', `${head(esc(nombre || 'Acompañante'), right, d ? `${d.perfil && d.perfil.slug ? '/perfil/' + esc(d.perfil.slug) + ' · ' : ''}${esc((d.cuenta || {}).email || '')}` : 'Ficha completa')}${body}`);
+    return layout('acompanantes', `${head(esc(nombre || 'Acompañante'), right, d ? `${d.perfil && d.perfil.slug ? '/perfil/' + esc(d.perfil.slug) + ' · ' : ''}${(d.cuenta || {}).sinEmail ? 'cuenta de prueba, sin email' : esc((d.cuenta || {}).email || '')}` : 'Ficha completa')}${body}`);
   }
 
   /* ---------- Pedidos de créditos (se pagan por WhatsApp; el admin confirma y se acreditan) ---------- */
@@ -1659,6 +1664,47 @@
         } }] });
     },
     prodPmDias(el) { const i = document.getElementById('pmDias'); if (i) i.value = el.dataset.v; },
+    // Ficha → Entrar a su panel (14/12/2026, pedido de Juan): el servidor abre en este navegador una sesión normal de esa cuenta de
+    // prueba (POST /acompanantes/:id/entrar-panel, cookie de sesión de acompañante; el admin y el sitio comparten origen) y se abre
+    // su panel en otra pestaña. Reemplaza la sesión de acompañante que este navegador tuviera abierta.
+    prodAcEntrarPanel(el) {
+      const id = el.dataset.id; const n = el.dataset.n || 'la acompañante de prueba';
+      HH.confirm({
+        title: 'Entrar a su panel',
+        text: `Abre el panel de <strong data-noi18n>${esc(n)}</strong> en otra pestaña, ya con su sesión iniciada en este navegador: no hace falta contraseña. Si tenías abierta la sesión de otra acompañante en este navegador, se cierra y queda esta.`,
+        okLabel: 'Entrar a su panel',
+        onOk: () => {
+          el.disabled = true;
+          HH.api('POST', '/acompanantes/' + encodeURIComponent(id) + '/entrar-panel', {})
+            .then((r) => {
+              el.disabled = false;
+              window.open((r && r.url) || '/panel', '_blank', 'noreferrer');
+              HH.toast('Sesión abierta en este navegador. Si no se abrió el panel, abrilo en otra pestaña (/panel).', { type: 'ok' });
+            })
+            .catch((e) => { el.disabled = false; fail(e); });
+        },
+      });
+    },
+    // Lista → Crear acompañante de prueba (14/12/2026, pedido de Juan: "es una estupidez que tenga que registrarme"): un clic y queda
+    // la cuenta (POST /acompanantes/crear-prueba, sin email ni registro); al terminar se abre su ficha.
+    prodAcCrearPrueba(el) {
+      HH.confirm({
+        title: 'Crear acompañante de prueba',
+        text: 'Se crea al instante una cuenta de prueba, sin registro ni email: ya publicada, verificada y con plan Star, para probar el sitio y su panel. El público no la ve, no suma a los registros y no recibe ningún email. Después entrás a su panel desde su ficha.',
+        okLabel: 'Crear',
+        onOk: () => {
+          el.disabled = true;
+          HH.api('POST', '/acompanantes/crear-prueba', {})
+            .then((r) => {
+              el.disabled = false;
+              HH.toast(`${r.displayName || 'Acompañante de prueba'} creada`, { type: 'ok' });
+              after(['ac']);
+              HH.go('#admin.acompanantes.' + r.cuentaId);
+            })
+            .catch((e) => { el.disabled = false; fail(e); });
+        },
+      });
+    },
     prodSusCancelar(el) {
       const id = el.dataset.id;
       HH.confirm({ title: 'Cancelar suscripción', text: 'El plan deja de valer desde ahora y no se devuelven créditos automáticamente (si corresponde, hacé un ajuste manual en su ficha). Si tiene otro plan activo, queda en ese; si no, vuelve a Bronce.', okLabel: 'Cancelar suscripción', cls: 'danger', onOk: () => {

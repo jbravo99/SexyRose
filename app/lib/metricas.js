@@ -212,6 +212,7 @@ export async function metricasPeriodo(pool, { periodo = '30d', ahora = null, pla
          FROM t CROSS JOIN LATERAL (
            SELECT DISTINCT ON (s.cuenta_id) s.cuenta_id, s.plan FROM suscripciones s
             WHERE s.estado IN ('activa', 'vencida') AND s.plan IN ('D', 'C', 'S') AND s.desde <= t.corte AND s.hasta > t.corte
+              AND NOT EXISTS (SELECT 1 FROM perfiles pp WHERE pp.cuenta_id = s.cuenta_id AND pp.prueba)
             ORDER BY s.cuenta_id, CASE s.plan WHEN 'S' THEN 4 WHEN 'C' THEN 3 ELSE 2 END DESC) x
         GROUP BY 1, 2`, [L.desde_local, g, hasta]);
     const o = { D: ceros(), C: ceros(), S: ceros() };
@@ -221,10 +222,11 @@ export async function metricasPeriodo(pool, { periodo = '30d', ahora = null, pla
 
   async function foto() {
     const [{ rows: [c] }, { rows: pub }, { rows: [pz] }] = await Promise.all([
+      // Sin las cuentas de prueba (Admin → Acompañantes → Crear acompañante de prueba): no son acompañantes de verdad
       pool.query(`SELECT count(*) FILTER (WHERE c.estado = 'activa')::int AS activas,
                          count(*) FILTER (WHERE c.estado = 'activa' AND p.verificacion = 'verificada')::int AS verificadas,
                          count(*) FILTER (WHERE c.estado = 'activa' AND p.estado = 'publicado' AND NOT p.oculto AND NOT p.prueba)::int AS publicadas
-                    FROM cuentas c LEFT JOIN perfiles p ON p.cuenta_id = c.id`),
+                    FROM cuentas c LEFT JOIN perfiles p ON p.cuenta_id = c.id WHERE NOT COALESCE(p.prueba, false)`),
       // Los perfiles que ve el público (lib/perfiles.js): una cuenta de prueba no es oferta del sitio
       pool.query(`SELECT p.cuenta_id FROM perfiles p JOIN cuentas c ON c.id = p.cuenta_id
                    WHERE ${PERFIL_PUBLICO_SQL}`),
@@ -242,8 +244,9 @@ export async function metricasPeriodo(pool, { periodo = '30d', ahora = null, pla
     medir({ de: 'pedidos_creditos', donde: "estado = 'confirmado'", col: 'confirmado', aggs: { usd: 'sum(paga_usd)', n: 'count(*)' }, grupo: "COALESCE(moneda_asistente, 'sin')" }),
     // Las ventas de una cuenta de prueba (ventas_contenido.prueba, se marca al crearlas) no suman a los números del negocio
     medir({ de: 'ventas_contenido', donde: "estado = 'aprobada' AND NOT prueba", col: 'pagado', aggs: { n: 'count(*)', monto: 'sum(monto_centavos)', comision: 'sum(comision_centavos)' }, grupo: 'tipo' }),
-    medir({ de: 'cuentas', col: 'creado' }),
-    medir({ de: "(SELECT cuenta_id, min(revisado) AS t FROM verificaciones WHERE estado = 'aprobada' AND revisado IS NOT NULL GROUP BY cuenta_id) v", col: 't' }),
+    // Registros y verificaciones sin las cuentas de prueba: se crean con un clic desde el admin, no son registros de verdad
+    medir({ de: 'cuentas', donde: 'NOT EXISTS (SELECT 1 FROM perfiles pp WHERE pp.cuenta_id = cuentas.id AND pp.prueba)', col: 'creado' }),
+    medir({ de: "(SELECT cuenta_id, min(revisado) AS t FROM verificaciones WHERE estado = 'aprobada' AND revisado IS NOT NULL AND NOT EXISTS (SELECT 1 FROM perfiles pp WHERE pp.cuenta_id = verificaciones.cuenta_id AND pp.prueba) GROUP BY cuenta_id) v", col: 't' }),
     medir({ de: 'creditos_movimientos', donde: `tipo IN (${TIPOS_GASTO.map((t) => `'${t}'`).join(', ')})`, col: 'creado', aggs: { c: '-sum(centavos)' }, grupo: 'tipo' }),
     medir({ de: 'suscripciones', donde: "origen = 'creditos' AND (nota LIKE 'Renovación automática%' OR nota LIKE 'Renovación al cargar créditos%')", col: 'creado',
       grupo: "CASE WHEN nota LIKE 'Renovación automática (cambio de%' THEN 'baja' ELSE 'igual' END" }),
