@@ -55,6 +55,7 @@ import { createAdminIntegracionesRouter } from './routes/admin-integraciones.js'
 import { createAsistenteApp } from './lib/asistente-app.js';
 import { createAdminAsistenteRouter } from './routes/admin-asistente.js';
 import { createAdminCaptacionRouter } from './routes/admin-captacion.js';
+import { completarZonas } from './lib/captacion-zonas.js';
 // Admin → Métricas (KPIs con gráficos) y contadores de tráfico sin datos personales (POST /api/sitio/evento)
 import { createAdminMetricasRouter } from './routes/admin-metricas.js';
 // Cuentas de interesados (clientes) y pedidos personalizados con chat
@@ -1475,6 +1476,10 @@ ${partes.join('\n') || '<p class="muted">No hay textos modificados en esta pági
         await plazosVerificacion();
         await pedidosVencidos();
         await purgarAsistente();
+        try {
+          const n = await completarZonas(pool);
+          if (n) log(`captación: zona calculada para ${n} contactos`);
+        } catch (e) { log('no se pudo calcular la zona de los contactos de captación:', e.code || e.message); }
         try {
           const n = await videos.recuperar();
           if (n) log(`videos pendientes al arrancar: ${n}`);

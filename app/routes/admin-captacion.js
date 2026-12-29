@@ -1,11 +1,15 @@
 // Admin → Mensajería → Captación (16/11/2026, decisión de Juan). Se monta bajo `${A}/api` (Basic Auth del admin; lo
 // que modifica, con apiPost: JSON + X-SR-Admin: 1 + mismo origen; la planilla, con las mismas cabeceras y el archivo
 // como application/octet-stream). Ver lib/captacion.js y FASE1-CONTRATO.md → "Mensajería" → "Captación".
-//   GET  /captacion?chip=<id>              → números (por estado, enviados hoy y esta semana, respuestas, registros),
+//   GET  /captacion?chip=<id>&provincia=&localidad=
+//                                          → números (por estado, enviados hoy y esta semana, respuestas, registros),
 //                                            ajustes {mensaje, mensajes, porDia}, los chips de captación (cupo de cada
 //                                            uno hoy), la cola de hoy del chip elegido y los de "revisar". Varios chips
 //                                            (19/11/2026): sin chip (o uno pausado), el que tiene más cupo libre (rota).
-//   GET  /captacion/contactos?estado=&q=   → toda la lista (hasta 200, teléfono enmascarado)
+//                                            Zona (29/12/2026): la cola sale solo de esa provincia (o "sin-zona") y
+//                                            localidad, con el mismo cupo; "zonas" dice cuántos quedan en cada una.
+//   GET  /captacion/contactos?estado=&q=&provincia=&localidad=
+//                                          → toda la lista (hasta 200, teléfono enmascarado)
 //   POST /captacion/importar?nombre=x.xlsx → importa la planilla (.xlsx hoja "Contactos" o .csv); une sin duplicar
 //   POST /captacion/:id/abierto {chip?}    → Juan tocó "Abrir chat" (solo pendiente/abierto), con el chip elegido
 //   POST /captacion/:id/estado {estado}    → enviado (marcar a mano) | revisado (es mayor de edad → pendiente) |
@@ -19,6 +23,7 @@ import { telefonoOculto } from '../lib/asistente-comun.js';
 import {
   ESTADOS, MENSAJE_DEFAULT, POR_DIA_DEFAULT, contactosDeFilas, importarContactos, leerAjustesCaptacion, validarAjustesCaptacion,
 } from '../lib/captacion.js';
+import { PROVINCIAS_ZONA, SIN_ZONA } from '../lib/captacion-zonas.js';
 import { MAX_ARCHIVO, leerPlanilla } from '../lib/xlsx-lector.js';
 import { listarChips } from '../lib/chips.js';
 import { invitacionDe, invitacionIaVigente } from '../lib/captacion.js';
@@ -28,6 +33,40 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const TZ = 'America/Argentina/Buenos_Aires';
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; this.expose = true; } }
 const he = (s, m) => new HttpError(s, m);
+
+// Filtro por zona (29/12/2026, pedido de Juan): ?provincia=<nombre>|sin-zona y, dentro de la provincia, &localidad=
+function zonaPedida(query) {
+  const provincia = typeof query.provincia === 'string' ? query.provincia.trim() : '';
+  if (!provincia) return null;
+  if (provincia === SIN_ZONA) return { provincia, localidad: null };
+  if (!PROVINCIAS_ZONA.includes(provincia)) throw he(400, 'Zona desconocida.');
+  const localidad = typeof query.localidad === 'string' ? query.localidad.slice(0, 120) : ''; // tal cual vino en "zonas"
+  return { provincia, localidad: localidad || null };
+}
+// Condiciones SQL de la zona pedida (agrega sus valores a args)
+function condZona(zona, args) {
+  if (!zona) return [];
+  if (zona.provincia === SIN_ZONA) return ['cc.provincia IS NULL'];
+  args.push(zona.provincia);
+  const conds = [`cc.provincia = $${args.length}`];
+  if (zona.localidad) { args.push(zona.localidad); conds.push(`cc.localidad = $${args.length}`); }
+  return conds;
+}
+// Cuántos quedan para invitar (pendiente o abierto) por provincia y localidad, de más a menos
+function contarZonas(rows) {
+  const provincias = new Map();
+  let total = 0; let sinZona = 0;
+  for (const x of rows) {
+    total += x.n;
+    if (!x.provincia) { sinZona += x.n; continue; }
+    const p = provincias.get(x.provincia) || { nombre: x.provincia, n: 0, localidades: [] };
+    p.n += x.n;
+    if (x.localidad) p.localidades.push({ nombre: x.localidad, n: x.n });
+    provincias.set(x.provincia, p);
+  }
+  const orden = (a, b) => b.n - a.n || a.nombre.localeCompare(b.nombre, 'es');
+  return { total, sinZona, provincias: [...provincias.values()].sort(orden).map((p) => ({ ...p, localidades: p.localidades.sort(orden) })) };
+}
 
 export function createAdminCaptacionRouter({ pool, apiPost, log = () => {} }) {
   const r = express.Router();
@@ -50,7 +89,7 @@ export function createAdminCaptacionRouter({ pool, apiPost, log = () => {} }) {
   const contactoJson = (x, mensaje = null) => ({
     id: x.id, telefono: telefonoOculto(x.telefono), extranjero: !String(x.telefono).startsWith('+549'),
     nombres: x.nombres || [], ciudades: x.ciudades || [], categorias: x.categorias || [], sitios: x.sitios || [], urls: x.urls || [],
-    avisos: x.avisos, fecha: x.fecha_aviso || null, nota: x.nota || null,
+    avisos: x.avisos, fecha: x.fecha_aviso || null, nota: x.nota || null, provincia: x.provincia || null, localidad: x.localidad || null,
     estado: x.estado, motivo: x.estado === 'revisar' ? (x.motivo || 'Revisar') : null, tipoMotivo: x.estado === 'revisar' ? (x.tipo_motivo || null) : null, revisado: x.revisado || null,
     abierto: x.abierto, enviado: x.enviado, respondio: x.respondio, registrado: x.registrado, noEscribir: x.no_escribir,
     chip: x.chip ? String.fromCharCode(64 + Number(x.chip)) : null,
@@ -85,7 +124,7 @@ export function createAdminCaptacionRouter({ pool, apiPost, log = () => {} }) {
   const elegirChip = (chips, pedido) => chips.find((c) => c.id === Number(pedido))
     || [...chips].sort((a, b) => b.cupo - a.cupo || a.id - b.id)[0] || null;
 
-  async function resumen(chipPedido = null) {
+  async function resumen(chipPedido = null, zona = null) {
     const aj = await leerAjustesCaptacion(pool);
     const chips = await chipsCaptacion();
     const elegido = elegirChip(chips, chipPedido);
@@ -105,9 +144,15 @@ export function createAdminCaptacionRouter({ pool, apiPost, log = () => {} }) {
     for (const x of porEstado.rows) estados[x.estado] = x.n;
     const s = n.rows[0];
     const cupo = elegido ? elegido.cupo : 0;
-    const [cola, revisar] = await Promise.all([
-      cupo ? pool.query(`${SELECT} WHERE cc.estado IN ('pendiente', 'abierto') ORDER BY ${ORDEN_COLA} LIMIT $1`, [cupo]) : { rows: [] },
+    // La zona solo elige quiénes llenan el cupo; el cupo de cada chip no cambia
+    const args = [];
+    const enCola = ["cc.estado IN ('pendiente', 'abierto')", ...condZona(zona, args)].join(' AND ');
+    args.push(cupo);
+    const [cola, revisar, zonas] = await Promise.all([
+      cupo ? pool.query(`${SELECT} WHERE ${enCola} ORDER BY ${ORDEN_COLA} LIMIT $${args.length}`, args) : { rows: [] },
       pool.query(`${SELECT} WHERE cc.estado = 'revisar' ORDER BY cc.tipo_motivo = 'joven' DESC, cc.avisos DESC, cc.telefono LIMIT 200`),
+      // Todas las zonas que hay (también las que ya no tienen a nadie para invitar: la lista se puede filtrar igual)
+      pool.query("SELECT provincia, localidad, count(*) FILTER (WHERE estado IN ('pendiente', 'abierto'))::int AS n FROM captacion_contactos GROUP BY 1, 2"),
     ]);
     return {
       estados,
@@ -120,14 +165,15 @@ export function createAdminCaptacionRouter({ pool, apiPost, log = () => {} }) {
       chips,
       cola: {
         chip: elegido ? { id: elegido.id, letra: elegido.letra, conectado: elegido.conectado } : null,
-        porDia: elegido ? elegido.porDia : 0, enviadosHoy: elegido ? elegido.enviadosHoy : 0, cupo,
+        porDia: elegido ? elegido.porDia : 0, enviadosHoy: elegido ? elegido.enviadosHoy : 0, cupo, zona,
         items: cola.rows.map((x) => contactoJson(x, aj)),
       },
       revisar: revisar.rows.map((x) => contactoJson(x)),
+      zonas: contarZonas(zonas.rows),
     };
   }
 
-  r.get('/captacion', ah(async (req, res) => res.json(await resumen(req.query.chip || null))));
+  r.get('/captacion', ah(async (req, res) => res.json(await resumen(req.query.chip || null, zonaPedida(req.query)))));
 
   // Resultados de las invitaciones (23/11/2026, pedido de Juan: medir qué funciona): de las invitaciones enviadas en los
   // últimos `dias` días, cuántas contestaron dentro de las 48 h y cuántas se registraron, por chip, por día y por franja
@@ -181,6 +227,7 @@ export function createAdminCaptacionRouter({ pool, apiPost, log = () => {} }) {
       conds.push(`(array_to_string(cc.nombres, ' ') ILIKE $${i} OR array_to_string(cc.ciudades, ' ') ILIKE $${i} OR array_to_string(cc.sitios, ' ') ILIKE $${i}
         OR ($${i + 1}::text IS NOT NULL AND cc.telefono LIKE $${i + 1}))`);
     }
+    conds.push(...condZona(zonaPedida(req.query), args));
     const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
     const aj = await leerAjustesCaptacion(pool);
     const [{ rows }, tot] = await Promise.all([

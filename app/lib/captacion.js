@@ -8,6 +8,7 @@
 // Seguridad: nombres o notas con palabras que sugieren una menor o alguien muy joven → "revisar" (nunca entra en la
 // cola hasta que Juan lo revise uno por uno). Igual para números extranjeros o inválidos.
 import { telefonoComparable } from './asistente-comun.js';
+import { cargarNormalizadorZonas, guardarZonas } from './captacion-zonas.js';
 
 export const ESTADOS = Object.freeze(['pendiente', 'abierto', 'enviado', 'respondio', 'se_registro', 'no_escribir', 'revisar', 'descartado', 'en_sitio', 'no_disponible']);
 export const ESTADO_NOMBRE = Object.freeze({
@@ -397,7 +398,8 @@ export function contactosDeFilas(filas) {
 // ---------- Base ----------
 // Importa (o vuelve a importar) sin duplicar: une nombres, ciudades, sitios y enlaces; avisos = el mayor; el estado
 // guardado se respeta, salvo que un contacto pendiente sin revisar traiga ahora palabras de alguien muy joven (pasa a
-// "revisar"). Los teléfonos que ya son de un perfil del sitio quedan "ya está en el sitio".
+// "revisar"). Los teléfonos que ya son de un perfil del sitio quedan "ya está en el sitio". La zona (provincia y
+// localidad) se vuelve a calcular con las ciudades ya unidas.
 export async function importarContactos(pool, contactos) {
   const lote = contactos.map((c) => ({
     telefono: c.telefono, comparable: c.comparable, nombres: c.nombres, ciudades: c.ciudades, categorias: c.categorias, sitios: c.sitios,
@@ -424,8 +426,9 @@ export async function importarContactos(pool, contactos) {
          motivo = CASE WHEN c.estado IN ('pendiente', 'abierto') AND c.revisado IS NULL AND EXCLUDED.estado = 'revisar' AND EXCLUDED.tipo_motivo = 'joven' THEN EXCLUDED.motivo ELSE c.motivo END,
          tipo_motivo = CASE WHEN c.estado IN ('pendiente', 'abierto') AND c.revisado IS NULL AND EXCLUDED.estado = 'revisar' AND EXCLUDED.tipo_motivo = 'joven' THEN 'joven' ELSE c.tipo_motivo END,
          actualizado = now()
-       RETURNING (xmax = 0) AS nuevo`, [JSON.stringify(lote)]);
+       RETURNING c.id, c.ciudades, (xmax = 0) AS nuevo`, [JSON.stringify(lote)]);
     const nuevos = r.rows.filter((x) => x.nuevo).length;
+    await guardarZonas(client, r.rows, await cargarNormalizadorZonas(client));
     // Ya están en el sitio (WhatsApp de un perfil): se excluyen de la cola
     const enSitio = await client.query(
       `UPDATE captacion_contactos cc SET estado = 'en_sitio', cuenta_id = p.cuenta_id, actualizado = now()

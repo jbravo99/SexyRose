@@ -2,6 +2,7 @@
    SexyRose — prod-admin-captacion.js (admin real, 16/11/2026, decisión de Juan)
    Admin → Mensajería → Captación: invitar a acompañantes que publican en otros sitios, de a poco y a mano.
    - Importar la planilla (sexyrose-contactos.xlsx, hoja "Contactos", o un .csv): una fila por teléfono, sin duplicar.
+   - Zona (29/12/2026): se puede ver la cola del día y toda la lista de una sola provincia y localidad.
    - "Los N del día": cada fila con "Abrir chat" (wa.me con el mensaje listo; Juan toca Enviar en WhatsApp Web con el
      chip del asistente). Al tocarlo queda "Abierto"; pasa a "Enviado" cuando el asistente ve el mensaje (o con
      "Marcar enviado"). Si responde, la atiende el asistente con el contexto de la invitación.
@@ -32,11 +33,45 @@
   const nombre = (c) => (c.nombres && c.nombres.length ? c.nombres.slice(0, 3).join(' · ') + (c.nombres.length > 3 ? ` +${c.nombres.length - 3}` : '') : 'Sin nombre');
   const donde = (c) => [c.ciudades && c.ciudades.length ? c.ciudades.slice(0, 2).join(', ') : '', c.categorias && c.categorias.length ? c.categorias.join(', ') : ''].filter(Boolean).join(' · ');
   const sitios = (c) => `${c.sitios && c.sitios.length ? esc(c.sitios.join(', ')) : 'Sin sitio'} · ${c.avisos} ${HH.plural(c.avisos, 'aviso', 'avisos')}${c.chip ? ` · chip ${esc(c.chip)}` : ''}`;
-  const listaPath = () => `/captacion/contactos?estado=${encodeURIComponent(S.capf)}${S.capq ? '&q=' + encodeURIComponent(S.capq) : ''}`;
-  const listaKey = () => 'capl:' + S.capf + ':' + S.capq;
+  // Zona (29/12/2026, pedido de Juan): una para la cola del día y otra para toda la lista. p = provincia ('' = todas),
+  // l = localidad o barrio
+  S.capZona = S.capZona || { p: '', l: '' }; S.capfZona = S.capfZona || { p: '', l: '' };
+  const SIN_ZONA = 'sin-zona';
+  const qsZona = (z) => (z.p ? `&provincia=${encodeURIComponent(z.p)}${z.l ? '&localidad=' + encodeURIComponent(z.l) : ''}` : '');
+  const nombreZona = (z) => (z.p === SIN_ZONA ? 'Sin zona' : [z.l, z.p].filter(Boolean).join(', '));
+  // La cola que llegó es la de la zona elegida (puede no serlo si se cambió de zona mientras cargaba o tras importar)
+  const mismaZona = (srv, z) => ((srv && srv.provincia) || '') === z.p && ((srv && srv.localidad) || '') === z.l;
+  const listaPath = () => `/captacion/contactos?estado=${encodeURIComponent(S.capf)}${S.capq ? '&q=' + encodeURIComponent(S.capq) : ''}${qsZona(S.capfZona)}`;
+  const listaKey = () => 'capl:' + S.capf + ':' + S.capq + qsZona(S.capfZona);
   // Varios chips (19/11/2026): la cola es del chip elegido (S.capChip); sin elegir, el servidor rota al de más cupo libre
-  const capPath = () => '/captacion' + (S.capChip ? '?chip=' + encodeURIComponent(S.capChip) : '');
+  const capPath = () => {
+    const q = (S.capChip ? '&chip=' + encodeURIComponent(S.capChip) : '') + qsZona(S.capZona);
+    return '/captacion' + (q ? '?' + q.slice(1) : '');
+  };
   const recargarTodo = () => { load('cap', capPath(), true); load(listaKey(), listaPath(), true); load('capResultados', '/captacion/resultados?dias=14', true); };
+
+  /* ---------- Zona ---------- */
+  // Los números son los que quedan para invitar (pendientes y abiertos) en cada provincia y localidad
+  function selectorZona(id, accion, z) {
+    const zs = (S.cap && S.cap.zonas) || { total: 0, sinZona: 0, provincias: [] };
+    const prov = zs.provincias.find((x) => x.nombre === z.p);
+    const op = (v, t, elegido) => `<option value="${esc(v)}"${v === elegido ? ' selected' : ''}>${esc(t)}</option>`;
+    const quedan = (t, n) => `${t} · quedan ${n.toLocaleString('es-AR')}`;
+    const provs = [op('', quedan('Todas las provincias', zs.total), z.p)]
+      .concat(zs.provincias.map((x) => op(x.nombre, quedan(x.nombre, x.n), z.p)))
+      .concat(z.p && z.p !== SIN_ZONA && !prov ? [op(z.p, quedan(z.p, 0), z.p)] : [])
+      .concat(op(SIN_ZONA, quedan('Sin zona', zs.sinZona), z.p));
+    const locs = prov ? prov.localidades : [];
+    const opLocs = [op('', prov ? quedan('Toda la provincia', prov.n) : 'Localidad o barrio', z.l)]
+      .concat(locs.map((x) => op(x.nombre, quedan(x.nombre, x.n), z.l)))
+      .concat(z.l && !locs.some((x) => x.nombre === z.l) ? [op(z.l, quedan(z.l, 0), z.l)] : []);
+    return `<div class="row cap-zona" style="gap:8px;flex-wrap:wrap">
+        <label class="sr-only" for="${id}P">Provincia</label><select class="select" id="${id}P" data-change="${accion}" data-campo="p">${provs.join('')}</select>
+        <label class="sr-only" for="${id}L">Localidad o barrio</label><select class="select" id="${id}L" data-change="${accion}" data-campo="l"${locs.length || z.l ? '' : ' disabled'}>${opLocs.join('')}</select>
+      </div>`;
+  }
+  // Al cambiar de provincia, la localidad vuelve a "toda la provincia"
+  const cambiarZona = (z, el) => (el.dataset.campo === 'p' ? { p: el.value, l: '' } : { p: z.p, l: el.value });
 
   /* ---------- Los N del día ---------- */
   function filaCola(c) {
@@ -62,7 +97,9 @@
     let cuerpo;
     if (!hay) cuerpo = `<div class="empty">${icon('upload')}<h4>Todavía no hay contactos</h4><p class="small">Importá tu planilla abajo para armar la cola del día.</p></div>`;
     else if (!chs.length) cuerpo = `<div class="notice warn">${icon('alert')}<span>No hay chips de captación activos. Agregá uno o sacale la pausa en <a href="#admin.mensajeria.whatsapp" data-go="#admin.mensajeria.whatsapp">WhatsApp</a>.</span></div>`;
+    else if (!mismaZona(k.zona, S.capZona)) cuerpo = S.err.cap ? errorCard(S.err.cap, 'cap') : loadingCard(2);
     else if (!k.cupo) cuerpo = `<div class="notice ok">${icon('checkCircle')}<span>${chs.some((c) => c.cupo > 0) ? `El chip ${esc(ch.letra)} ya mandó sus ${k.porDia} de hoy. Elegí otro chip arriba.` : 'Listo por hoy: todos los chips mandaron su cupo. Mañana se arma la cola nueva.'}</span></div>`;
+    else if (!k.items.length && S.capZona.p) cuerpo = `<div class="notice">${icon('info')}<span>No quedan contactos pendientes en ${esc(nombreZona(S.capZona))}. Elegí otra zona arriba.</span></div>`;
     else if (!k.items.length) cuerpo = `<div class="notice">${icon('info')}<span>No quedan contactos pendientes. Revisá los de "Para revisar" o importá una planilla nueva.</span></div>`;
     // Actualizar desde abajo (3/12/2026, Juan): recarga la cola y lo deja en el último número, no arriba de todo
     else cuerpo = `<div class="list">${k.items.map(filaCola).join('')}</div>
@@ -71,6 +108,7 @@
         <div class="row between" style="gap:10px;flex-wrap:wrap"><div class="card-title">${icon('send')} ${ch ? `Cola del chip ${esc(ch.letra)}` : 'Los del día'}</div>
           <a class="small" href="#admin.mensajeria.whatsapp" data-go="#admin.mensajeria.whatsapp">Cupos por chip</a></div>
         ${selector}
+        ${hay ? selectorZona('capZ', 'capZona', S.capZona) : ''}
         ${ch ? `<p class="small muted" style="margin:0">Mandá desde la ventana de Chrome con WhatsApp Web del <strong>chip ${esc(ch.letra)}</strong>: "Abrir chat" abre la conversación ahí con el mensaje listo y solo tocás Enviar. La cola elige sola el chip con más cupo libre; tocá otro para cambiar. Hoy el chip ${esc(ch.letra)} lleva <strong>${k.enviadosHoy}</strong> de ${k.porDia}.</p>` : ''}
         ${cuerpo}
       </section>`;
@@ -144,6 +182,7 @@
     const chips = [f('todos', 'Todos', tot)].concat(Object.keys(ESTADO).filter((k) => e[k]).map((k) => f(k, ESTADO[k][0], e[k]))).join('');
     return `<section class="stack" style="gap:12px" id="capLista">
         <div class="card-title">${icon('users')} Toda la lista</div>
+        ${selectorZona('capListaZ', 'capListaZona', S.capfZona)}
         <div class="adm-filters"><label class="sr-only" for="capQ">Buscar contacto</label><input class="input" id="capQ" type="search" placeholder="Buscar por nombre, ciudad, sitio o últimos números" value="${esc(S.capq)}" data-input="capBuscar" autocomplete="off">
           <div class="chips scroll" style="flex:1 1 auto;min-width:0">${chips}</div></div>
         <div id="capFilas">${filasLista()}</div>
@@ -173,6 +212,8 @@
   function vCaptacion() {
     load('cap', capPath()); load(listaKey(), listaPath()); load('capResultados', '/captacion/resultados?dias=14');
     const d = S.cap;
+    // Si la cola que hay es de otra zona (ver mismaZona), se pide la de la zona elegida
+    if (d && d.cola && !S.err.cap && !mismaZona(d.cola.zona, S.capZona)) load('cap', capPath(), true);
     let body;
     if (!d && S.err.cap) body = errorCard(S.err.cap, 'cap');
     else if (!d) body = loadingCard(3);
@@ -271,6 +312,8 @@
       } else hacer();
     },
     capChip(el) { S.capChip = Number(el.dataset.id) || null; load('cap', capPath(), true); HH.refresh(); },
+    capZona(el) { S.capZona = cambiarZona(S.capZona, el); load('cap', capPath(), true); HH.refresh(); },
+    capListaZona(el) { S.capfZona = cambiarZona(S.capfZona, el); load(listaKey(), listaPath()); HH.refresh(); },
     capMsgGuardar() {
       const vs = leerVersiones().map((t) => t.trim()).filter(Boolean);
       const corta = vs.findIndex((t) => t.length < 20);
@@ -328,6 +371,7 @@
   const st = document.createElement('style');
   st.textContent = `
 .cap-acc{justify-content:flex-end;margin-left:auto}
+.cap-zona .select{flex:1 1 200px;max-width:340px}
 .cap-urls a{margin-right:8px;overflow-wrap:anywhere}
 .cap-acc-td{min-width:150px}
 .cap-de{font-size:.55em;color:var(--muted);font-weight:700}

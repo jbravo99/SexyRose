@@ -1207,13 +1207,23 @@ Invitar a acompañantes que publican en otros sitios (la planilla `sexyrose-cont
   (y cuántos después de la invitación), para revisar, no escribir. "Toda la lista" con chips por estado y búsqueda
   (`GET /captacion/contactos?estado=&q=`, hasta 200). **Vaciar lista** (`POST /captacion/vaciar {confirmar: true}`, con
   confirmación): borra todos los que no se registraron.
+- **Zona** (29/12/2026, pedido de Juan): de las ciudades salen `provincia` ("CABA", "Buenos Aires", "Córdoba"…) y
+  `localidad` o barrio (`lib/captacion-zonas.js`: lugares de `ubicaciones`, barrios y partidos de `lib/georef.js` y alias;
+  "Microcentro" y "Tribunales" son San Nicolás). Sin nada reconocible: `provincia` NULL ("Sin zona"). Se calcula al
+  importar y al arrancar (si cambian las reglas, subir `ZONAS_VERSION`). Arriba de la cola y en "Toda la lista" se elige
+  provincia y localidad: `GET /captacion?provincia=&localidad=` y `GET /captacion/contactos?…&provincia=&localidad=`
+  (`provincia=sin-zona` para los sin zona; otra desconocida → 400). `GET /captacion` trae además `cola.zona` y
+  `zonas { total, sinZona, provincias: [{ nombre, n, localidades: [{ nombre, n }] }] }` (n = pendientes y abiertos).
+  El cupo por chip no cambia: la zona solo elige quiénes lo llenan. La IA sigue escribiendo de antemano solo para los
+  primeros de la cola general; con una zona elegida, a los demás les va una versión fija.
 - **Invitación** (Mensajería → Mensajes, `PUT /captacion/ajustes { mensaje?, porDia? }`; vacío = el texto aprobado por
   Juan, sin línea de baja por decisión suya): "Hola, ¿cómo estás? Te escribimos de SexyRose (sexyrose.net). Vimos tu
   perfil publicado en otro sitio…".
 
 Datos: migración `db/220-mensajeria-captacion.sql` (`captacion_contactos`, `captacion_comparable()`,
-`asistente_conversaciones.captacion_id`, origen `captacion` en `asistente_mensajes`, trigger `captacion_registro`).
-Pruebas: `app/test/mensajeria.test.js`.
+`asistente_conversaciones.captacion_id`, origen `captacion` en `asistente_mensajes`, trigger `captacion_registro`) y
+`db/400-captacion-zonas.sql` (`provincia`, `localidad`, `zona_version`). Pruebas: `app/test/mensajeria.test.js` y
+`app/test/captacion-zonas.test.js`.
 
 ## Admin → Métricas — desde el 16/11/2026 (decisión de Juan: "En general quiero poder visualizar los KPIs con gráficos en lo posible")
 

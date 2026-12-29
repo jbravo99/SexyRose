@@ -21,6 +21,7 @@ import {
   MENSAJE_DEFAULT, contactosDeFilas, esMensajeCaptacion, motivoJoven, normalizarTelefono, respuestaInvitada, validarInvitacion, quitarLink, MENSAJES_CORTOS,
   REGLAS_INVITACION, MENSAJES_DICIEMBRE, mezclarAjustesCaptacion, validarAjustesCaptacion,
 } from '../lib/captacion.js';
+import { completarZonas } from '../lib/captacion-zonas.js';
 
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!DATABASE_URL) { console.error('Falta DATABASE_URL.'); process.exit(1); }
@@ -1068,3 +1069,117 @@ describe('invitación distinta para cada contacto, escrita por la IA (22/11/2026
   });
 });
 
+
+describe('captación por zona (29/12/2026)', () => {
+  const PAL1 = '+5491155551001'; const PAL2 = '+5491155551002'; const CAB = '+5491155551003'; const MOR1 = '+5491155551004';
+  const MOR2 = '+5491155551005'; const MDP = '+5491155551006'; const CBA = '+5491155551007'; const NADA = '+5491155551008';
+  const CSV = (filas) => Buffer.from(['Nombres;Teléfono;Ciudad;Sitios;Cantidad de avisos', ...filas].join('\n') + '\n', 'utf8');
+  const cola = async (q = {}) => (await adm('/captacion?' + new URLSearchParams(q))).json();
+  const lista = async (q = {}) => (await adm('/captacion/contactos?' + new URLSearchParams(q))).json();
+  const quienes = (items) => items.map((x) => x.nombres[0]);
+  const zonaEn = async (tel) => { const c = await cap(tel); return [c.provincia, c.localidad]; };
+  const porProvincia = (zonas) => zonas.provincias.map((p) => [p.nombre, p.n, p.localidades.map((l) => [l.nombre, l.n])]);
+  const marcar = async (tel, estado) => assert.equal((await admJson('POST', `/captacion/${(await cap(tel)).id}/estado`, { estado })).status, 200);
+
+  before(async () => {
+    await db.query('DELETE FROM captacion_contactos');
+    await db.query('DELETE FROM asistente_whatsapp WHERE id > 1');
+    await db.query("UPDATE asistente_whatsapp SET por_dia = 30, pausado = false, rol = 'captacion' WHERE id = 1");
+  });
+
+  test('al importar calcula provincia y localidad, y cuenta cuántos quedan en cada zona', async () => {
+    const r = await subir(CSV([
+      `Pal1;${PAL1};Palermo Capital Federal;skokka;9`,
+      `Pal2;${PAL2};Palermo Hollywood Capital Federal;skokka;8`,
+      `Cab;${CAB};Capital Federal / Caballito Capital Federal;skokka;7`,
+      `Mor1;${MOR1};Morón;skokka;6`,
+      `Mor2;${MOR2};Moron Buenos Aires;skokka;5`,
+      `Mdp;${MDP};Centro Mar del Plata Buenos Aires;skokka;4`,
+      `Cba;${CBA};Centro Cordoba Cordoba;skokka;3`,
+      `Nada;${NADA};Virtual;skokka;2`,
+    ]), 'zonas.csv');
+    assert.equal(r.status, 200);
+    assert.deepEqual(await zonaEn(PAL1), ['CABA', 'Palermo']);
+    assert.deepEqual(await zonaEn(PAL2), ['CABA', 'Palermo']);
+    assert.deepEqual(await zonaEn(CAB), ['CABA', 'Caballito']);
+    assert.deepEqual(await zonaEn(MOR1), ['Buenos Aires', 'Morón']);
+    assert.deepEqual(await zonaEn(MOR2), ['Buenos Aires', 'Morón']);
+    assert.deepEqual(await zonaEn(MDP), ['Buenos Aires', 'Mar del Plata']);
+    assert.deepEqual(await zonaEn(CBA), ['Córdoba', 'Córdoba']);
+    assert.deepEqual(await zonaEn(NADA), [null, null]);
+    const d = await cola();
+    assert.equal(d.cola.zona, null);
+    assert.deepEqual(quienes(d.cola.items), ['Pal1', 'Pal2', 'Cab', 'Mor1', 'Mor2', 'Mdp', 'Cba', 'Nada'], 'sin zona elegida, el orden de siempre');
+    assert.deepEqual({ total: d.zonas.total, sinZona: d.zonas.sinZona }, { total: 8, sinZona: 1 });
+    assert.deepEqual(porProvincia(d.zonas), [
+      ['Buenos Aires', 3, [['Morón', 2], ['Mar del Plata', 1]]],
+      ['CABA', 3, [['Palermo', 2], ['Caballito', 1]]],
+      ['Córdoba', 1, [['Córdoba', 1]]],
+    ]);
+    assert.deepEqual([d.cola.items[0].provincia, d.cola.items[0].localidad], ['CABA', 'Palermo']);
+  });
+
+  test('la cola sale solo de la zona elegida; el cupo por chip es el mismo de siempre', async () => {
+    let d = await cola({ provincia: 'CABA' });
+    assert.deepEqual(d.cola.zona, { provincia: 'CABA', localidad: null });
+    assert.deepEqual(quienes(d.cola.items), ['Pal1', 'Pal2', 'Cab']);
+    assert.deepEqual(quienes((await cola({ provincia: 'CABA', localidad: 'Palermo' })).cola.items), ['Pal1', 'Pal2']);
+    assert.deepEqual(quienes((await cola({ provincia: 'Buenos Aires', localidad: 'Morón' })).cola.items), ['Mor1', 'Mor2']);
+    d = await cola({ provincia: 'sin-zona' });
+    assert.deepEqual(quienes(d.cola.items), ['Nada']);
+    assert.equal(d.zonas.total, 8, 'los números no dependen de la zona elegida');
+    assert.equal((await adm('/captacion?provincia=Narnia')).status, 400);
+
+    assert.equal((await admJson('PUT', '/asistente/chips/1', { porDia: 2 })).status, 200);
+    d = await cola({ provincia: 'CABA' });
+    assert.deepEqual([d.cola.porDia, d.cola.cupo, quienes(d.cola.items)], [2, 2, ['Pal1', 'Pal2']]);
+    // Lo enviado en otra zona también descuenta del cupo del día
+    await marcar(MOR1, 'enviado');
+    d = await cola({ provincia: 'CABA' });
+    assert.deepEqual([d.cola.enviadosHoy, d.cola.cupo, quienes(d.cola.items)], [1, 1, ['Pal1']]);
+    assert.equal((await cola()).cola.cupo, 1);
+    await marcar(CBA, 'enviado');
+    d = await cola({ provincia: 'CABA' });
+    assert.deepEqual([d.cola.cupo, d.cola.items.length], [0, 0]);
+    // Córdoba no tiene a nadie más para invitar, pero se sigue pudiendo elegir en la lista
+    assert.deepEqual(porProvincia(d.zonas).pop(), ['Córdoba', 0, [['Córdoba', 0]]]);
+    assert.equal((await admJson('PUT', '/asistente/chips/1', { porDia: 30 })).status, 200);
+  });
+
+  test('toda la lista se filtra por zona, junto con el estado y la búsqueda', async () => {
+    let l = await lista({ provincia: 'Buenos Aires' });
+    assert.deepEqual([l.total, quienes(l.items).sort()], [3, ['Mdp', 'Mor1', 'Mor2']]);
+    assert.deepEqual(quienes((await lista({ provincia: 'Buenos Aires', estado: 'enviado' })).items), ['Mor1']);
+    l = await lista({ provincia: 'CABA', localidad: 'Palermo', q: 'Pal2' });
+    assert.deepEqual([l.total, quienes(l.items)], [1, ['Pal2']]);
+    assert.deepEqual(quienes((await lista({ provincia: 'sin-zona' })).items), ['Nada']);
+    assert.equal((await lista({})).total, 8);
+    assert.equal((await adm('/captacion/contactos?provincia=Narnia')).status, 400);
+  });
+
+  test('volver a importar actualiza la zona y no cambia el estado', async () => {
+    await marcar(NADA, 'enviado');
+    assert.equal((await subir(CSV([`Nada;${NADA};Rosario Santa Fe;skokka;2`]), 'zonas2.csv')).status, 200);
+    const c = await cap(NADA);
+    assert.deepEqual([c.provincia, c.localidad, c.estado], ['Santa Fe', 'Rosario', 'enviado']);
+  });
+
+  test('los contactos que ya estaban se completan al arrancar, una sola vez y sin marcarlos como cambiados', async () => {
+    const antes = (await db.query('SELECT telefono, provincia, localidad, actualizado FROM captacion_contactos ORDER BY telefono')).rows;
+    // Como quedaron los importados antes de que existieran las columnas
+    await db.query('UPDATE captacion_contactos SET provincia = NULL, localidad = NULL, zona_version = NULL');
+    assert.equal(await completarZonas(db), 8);
+    assert.equal(await completarZonas(db), 0);
+    assert.deepEqual((await db.query('SELECT telefono, provincia, localidad, actualizado FROM captacion_contactos ORDER BY telefono')).rows, antes);
+    // Y el servidor lo hace solo al arrancar
+    await db.query('UPDATE captacion_contactos SET provincia = NULL, localidad = NULL, zona_version = NULL');
+    const otra = await start({ prelanzamientoPorDefecto: false,
+      port: 0, host: '127.0.0.1', databaseUrl: DATABASE_URL, adminPath: A, adminUser: USER, adminPassword: PASS,
+      ipHashSalt: 'sal', siteUrl: SITE, dataDir: tmpData, log: () => {}, tareaPlanes: false, tareaContenido: false, tareaCotizacion: false, tareaGeoref: false,
+      sendMail: async () => {}, secretsKey: KEY,
+    });
+    await otra.ready;
+    await otra.close();
+    assert.deepEqual(await zonaEn(MDP), ['Buenos Aires', 'Mar del Plata']);
+  });
+});
